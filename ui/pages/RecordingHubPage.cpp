@@ -1,0 +1,435 @@
+#include "RecordingHubPage.h"
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QTableWidgetItem>
+#include <QMessageBox>
+#include <QSplitter>
+
+RecordingHubPage::RecordingHubPage(EngineClient *engine, QWidget *parent)
+    : QWidget(parent)
+    , m_engine(engine)
+    , m_updateTimer(new QTimer(this))
+{
+    setupUi();
+    connect(m_updateTimer, &QTimer::timeout, this, &RecordingHubPage::onUpdateTimer);
+    m_updateTimer->setInterval(100);
+}
+
+void RecordingHubPage::setAxisModel(AxisConfigModel *model)
+{
+    m_axisModel = model;
+    // P2P 축 콤보 갱신
+    m_p2pAxisCombo->clear();
+    if (model) {
+        for (int i = 0; i < model->count(); ++i) {
+            const auto &axis = model->getAxis(i);
+            m_p2pAxisCombo->addItem(QString("[%1] %2").arg(axis.axisNumber).arg(axis.axisName), axis.axisNumber);
+        }
+    }
+}
+
+void RecordingHubPage::setSessionManager(SessionManager *sessionMgr)
+{
+    m_sessionMgr = sessionMgr;
+    refreshSessionList();
+}
+
+void RecordingHubPage::updateMotorState(int axisNumber, const MotorState &state)
+{
+    m_motorStates[axisNumber] = state;
+}
+
+void RecordingHubPage::setupUi()
+{
+    auto *mainLayout = new QHBoxLayout(this);
+    mainLayout->setContentsMargins(12, 12, 12, 12);
+    mainLayout->setSpacing(12);
+
+    // 좌측: 세션 관리 + E-Stop
+    auto *leftPanel = new QWidget(this);
+    auto *leftLayout = new QVBoxLayout(leftPanel);
+    leftLayout->setContentsMargins(0, 0, 0, 0);
+
+    // E-Stop 상시 노출
+    m_estopButton = new QPushButton("E-STOP", this);
+    m_estopButton->setFixedHeight(60);
+    m_estopButton->setStyleSheet(
+        "QPushButton { background-color: #D32F2F; color: white; font-size: 18px; font-weight: bold; border: 3px solid #B71C1C; border-radius: 8px; }"
+        "QPushButton:hover { background-color: #F44336; }"
+        "QPushButton:pressed { background-color: #B71C1C; }"
+    );
+    connect(m_estopButton, &QPushButton::clicked, this, [this]() {
+        if (m_engine) m_engine->emergencyStop();
+    });
+
+    // 세션 관리 영역 재구성
+    auto *sessionGroup = new QGroupBox("세션 관리", this);
+    sessionGroup->setStyleSheet(
+        "QGroupBox { color: #ccc; border: 1px solid #555; border-radius: 4px; margin-top: 8px; padding-top: 16px; }"
+        "QGroupBox::title { subcontrol-origin: margin; padding: 0 6px; }"
+    );
+    auto *sessionLayout = new QVBoxLayout(sessionGroup);
+
+    auto *nameLayout = new QHBoxLayout();
+    m_sessionNameEdit = new QLineEdit(this);
+    m_sessionNameEdit->setPlaceholderText("세션 이름");
+    m_sessionNameEdit->setStyleSheet("QLineEdit { background: #333; color: #eee; border: 1px solid #555; padding: 4px; border-radius: 3px; }");
+    m_modeCombo = new QComboBox(this);
+    m_modeCombo->addItem("P2P", static_cast<int>(RecordingMode::P2P));
+    m_modeCombo->addItem("MIDI", static_cast<int>(RecordingMode::MIDI));
+    m_modeCombo->setStyleSheet("QComboBox { background: #333; color: #eee; border: 1px solid #555; padding: 4px; }");
+    nameLayout->addWidget(m_sessionNameEdit, 1);
+    nameLayout->addWidget(m_modeCombo);
+    sessionLayout->addLayout(nameLayout);
+
+    auto *sessionBtnLayout = new QHBoxLayout();
+    m_createSessionBtn = new QPushButton("생성", this);
+    m_createSessionBtn->setStyleSheet("QPushButton { background: #388E3C; color: white; font-weight: bold; padding: 6px; border-radius: 3px; } QPushButton:hover { background: #43A047; }");
+    connect(m_createSessionBtn, &QPushButton::clicked, this, &RecordingHubPage::onCreateSession);
+    m_deleteSessionBtn = new QPushButton("삭제", this);
+    m_deleteSessionBtn->setStyleSheet("QPushButton { background: #C62828; color: white; font-weight: bold; padding: 6px; border-radius: 3px; } QPushButton:hover { background: #E53935; }");
+    connect(m_deleteSessionBtn, &QPushButton::clicked, this, &RecordingHubPage::onDeleteSession);
+    sessionBtnLayout->addWidget(m_createSessionBtn);
+    sessionBtnLayout->addWidget(m_deleteSessionBtn);
+    sessionLayout->addLayout(sessionBtnLayout);
+
+    m_sessionList = new QListWidget(this);
+    m_sessionList->setStyleSheet(
+        "QListWidget { background: #252525; color: #ccc; border: 1px solid #444; }"
+        "QListWidget::item { padding: 6px; border-bottom: 1px solid #333; }"
+        "QListWidget::item:selected { background: #1565C0; }"
+    );
+    connect(m_sessionList, &QListWidget::currentRowChanged, this, [this](int) { onSessionSelected(); });
+    sessionLayout->addWidget(m_sessionList);
+
+    leftLayout->addWidget(sessionGroup);
+
+    // 녹화 컨트롤
+    auto *recordGroup = new QGroupBox("녹화 컨트롤", this);
+    recordGroup->setStyleSheet(sessionGroup->styleSheet());
+    auto *recordLayout = new QVBoxLayout(recordGroup);
+
+    m_recordStatusLabel = new QLabel("대기 중", this);
+    m_recordStatusLabel->setStyleSheet("color: #aaa; font-size: 14px; font-weight: bold; padding: 4px;");
+    m_recordTimerLabel = new QLabel("00:00.0", this);
+    m_recordTimerLabel->setStyleSheet("color: #666; font-size: 20px; font-family: monospace; padding: 4px;");
+    recordLayout->addWidget(m_recordStatusLabel);
+    recordLayout->addWidget(m_recordTimerLabel);
+
+    auto *recBtnLayout = new QHBoxLayout();
+    m_startRecordBtn = new QPushButton("녹화 시작", this);
+    m_startRecordBtn->setStyleSheet(
+        "QPushButton { background: #D32F2F; color: white; font-weight: bold; padding: 10px; border-radius: 4px; font-size: 13px; }"
+        "QPushButton:hover { background: #E53935; }"
+    );
+    connect(m_startRecordBtn, &QPushButton::clicked, this, &RecordingHubPage::onStartRecording);
+
+    m_stopRecordBtn = new QPushButton("녹화 정지", this);
+    m_stopRecordBtn->setEnabled(false);
+    m_stopRecordBtn->setStyleSheet(
+        "QPushButton { background: #455A64; color: white; font-weight: bold; padding: 10px; border-radius: 4px; font-size: 13px; }"
+        "QPushButton:hover { background: #607D8B; }"
+        "QPushButton:disabled { background: #333; color: #666; }"
+    );
+    connect(m_stopRecordBtn, &QPushButton::clicked, this, &RecordingHubPage::onStopRecording);
+
+    recBtnLayout->addWidget(m_startRecordBtn);
+    recBtnLayout->addWidget(m_stopRecordBtn);
+    recordLayout->addLayout(recBtnLayout);
+
+    leftLayout->addWidget(recordGroup);
+    leftLayout->addWidget(m_estopButton);
+
+    // 우측: 모드별 탭 + 모니터링
+    auto *rightPanel = new QWidget(this);
+    auto *rightLayout = new QVBoxLayout(rightPanel);
+
+    m_modeTab = new QTabWidget(this);
+    m_modeTab->setStyleSheet(
+        "QTabWidget::pane { border: 1px solid #444; background: #252525; }"
+        "QTabBar::tab { background: #333; color: #aaa; padding: 6px 16px; border: none; }"
+        "QTabBar::tab:selected { background: #252525; color: white; }"
+    );
+
+    auto *midiWidget = new QWidget(this);
+    setupMidiTab();
+    auto *midiLayout = new QVBoxLayout(midiWidget);
+
+    m_midiStatusLabel = new QLabel("MIDI 장비: 미연결", this);
+    m_midiStatusLabel->setStyleSheet("color: #FF9800; font-weight: bold; padding: 4px;");
+    midiLayout->addWidget(m_midiStatusLabel);
+
+    m_midiMonitorTable = new QTableWidget(this);
+    m_midiMonitorTable->setColumnCount(3);
+    m_midiMonitorTable->setHorizontalHeaderLabels({"채널", "값", "매핑 축"});
+    m_midiMonitorTable->horizontalHeader()->setStretchLastSection(true);
+    m_midiMonitorTable->setStyleSheet(
+        "QTableWidget { background: #1e1e1e; color: #ccc; gridline-color: #333; border: none; }"
+        "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 4px; }"
+    );
+    midiLayout->addWidget(m_midiMonitorTable);
+
+    auto *p2pWidget = new QWidget(this);
+    auto *p2pLayout = new QVBoxLayout(p2pWidget);
+
+    auto *p2pTopLayout = new QHBoxLayout();
+    auto *axisLabel = new QLabel("축:", this);
+    axisLabel->setStyleSheet("color: #ccc;");
+    m_p2pAxisCombo = new QComboBox(this);
+    m_p2pAxisCombo->setStyleSheet("QComboBox { background: #333; color: #eee; border: 1px solid #555; padding: 4px; }");
+    connect(m_p2pAxisCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { refreshP2PTable(); });
+    p2pTopLayout->addWidget(axisLabel);
+    p2pTopLayout->addWidget(m_p2pAxisCombo, 1);
+    p2pLayout->addLayout(p2pTopLayout);
+
+    m_p2pPointTable = new QTableWidget(this);
+    m_p2pPointTable->setColumnCount(2);
+    m_p2pPointTable->setHorizontalHeaderLabels({"시간 (초)", "위치"});
+    m_p2pPointTable->horizontalHeader()->setStretchLastSection(true);
+    m_p2pPointTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_p2pPointTable->setStyleSheet(
+        "QTableWidget { background: #1e1e1e; color: #ccc; gridline-color: #333; border: none; }"
+        "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 4px; }"
+    );
+    p2pLayout->addWidget(m_p2pPointTable);
+
+    auto *p2pInputLayout = new QHBoxLayout();
+    QString spinStyle = "QDoubleSpinBox { background: #333; color: #eee; border: 1px solid #555; padding: 4px; border-radius: 3px; }";
+    m_p2pTimeSpin = new QDoubleSpinBox(this);
+    m_p2pTimeSpin->setRange(0, 99999);
+    m_p2pTimeSpin->setDecimals(2);
+    m_p2pTimeSpin->setSuffix(" s");
+    m_p2pTimeSpin->setStyleSheet(spinStyle);
+
+    m_p2pPosSpin = new QDoubleSpinBox(this);
+    m_p2pPosSpin->setRange(-999999, 999999);
+    m_p2pPosSpin->setDecimals(3);
+    m_p2pPosSpin->setStyleSheet(spinStyle);
+
+    m_addPointBtn = new QPushButton("+", this);
+    m_addPointBtn->setFixedWidth(36);
+    m_addPointBtn->setStyleSheet("QPushButton { background: #388E3C; color: white; font-weight: bold; border-radius: 3px; } QPushButton:hover { background: #43A047; }");
+    connect(m_addPointBtn, &QPushButton::clicked, this, &RecordingHubPage::onAddP2PPoint);
+
+    m_removePointBtn = new QPushButton("-", this);
+    m_removePointBtn->setFixedWidth(36);
+    m_removePointBtn->setStyleSheet("QPushButton { background: #C62828; color: white; font-weight: bold; border-radius: 3px; } QPushButton:hover { background: #E53935; }");
+    connect(m_removePointBtn, &QPushButton::clicked, this, &RecordingHubPage::onRemoveP2PPoint);
+
+    m_captureCurrentBtn = new QPushButton("현재위치", this);
+    m_captureCurrentBtn->setStyleSheet("QPushButton { background: #7B1FA2; color: white; padding: 4px 8px; border-radius: 3px; } QPushButton:hover { background: #9C27B0; }");
+    connect(m_captureCurrentBtn, &QPushButton::clicked, this, [this]() {
+        int axisNum = m_p2pAxisCombo->currentData().toInt();
+        if (m_motorStates.contains(axisNum)) {
+            m_p2pPosSpin->setValue(m_motorStates[axisNum].currentPosition);
+        }
+    });
+
+    p2pInputLayout->addWidget(new QLabel("시간:", this));
+    p2pInputLayout->addWidget(m_p2pTimeSpin);
+    p2pInputLayout->addWidget(new QLabel("위치:", this));
+    p2pInputLayout->addWidget(m_p2pPosSpin);
+    p2pInputLayout->addWidget(m_captureCurrentBtn);
+    p2pInputLayout->addWidget(m_addPointBtn);
+    p2pInputLayout->addWidget(m_removePointBtn);
+    p2pLayout->addLayout(p2pInputLayout);
+
+    m_modeTab->addTab(p2pWidget, "P2P 녹화");
+    m_modeTab->addTab(midiWidget, "MIDI 녹화");
+    rightLayout->addWidget(m_modeTab);
+
+    // 실시간 모니터링
+    auto *monitorGroup = new QGroupBox("실시간 모터 상태", this);
+    monitorGroup->setStyleSheet(
+        "QGroupBox { color: #ccc; border: 1px solid #555; border-radius: 4px; margin-top: 8px; padding-top: 16px; }"
+        "QGroupBox::title { subcontrol-origin: margin; padding: 0 6px; }"
+    );
+    auto *monitorLayout = new QVBoxLayout(monitorGroup);
+    m_motorStatusTable = new QTableWidget(this);
+    m_motorStatusTable->setColumnCount(5);
+    m_motorStatusTable->setHorizontalHeaderLabels({"축", "위치", "속도", "활성", "모드"});
+    m_motorStatusTable->horizontalHeader()->setStretchLastSection(true);
+    m_motorStatusTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_motorStatusTable->setMaximumHeight(150);
+    m_motorStatusTable->setStyleSheet(
+        "QTableWidget { background: #1e1e1e; color: #ccc; gridline-color: #333; border: none; }"
+        "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 4px; }"
+    );
+    monitorLayout->addWidget(m_motorStatusTable);
+    rightLayout->addWidget(monitorGroup);
+
+    mainLayout->addWidget(leftPanel, 1);
+    mainLayout->addWidget(rightPanel, 2);
+
+    setStyleSheet("background-color: #1e1e1e;");
+}
+
+void RecordingHubPage::setupMidiTab() { }
+void RecordingHubPage::setupP2PTab() { }
+
+void RecordingHubPage::setupSessionPanel() { }
+
+void RecordingHubPage::refreshSessionList()
+{
+    m_sessionList->clear();
+    if (!m_sessionMgr) return;
+
+    for (const auto &session : m_sessionMgr->allSessions()) {
+        QString modeStr = (session.mode == RecordingMode::MIDI) ? "MIDI" : "P2P";
+        m_sessionList->addItem(QString("[%1] %2 (%3)").arg(modeStr, session.sessionName, session.createdAt.toString("MM/dd hh:mm")));
+    }
+}
+
+void RecordingHubPage::refreshP2PTable()
+{
+    m_p2pPointTable->setRowCount(0);
+    if (!m_sessionMgr || m_currentSessionId.isEmpty()) return;
+
+    auto *session = m_sessionMgr->getSession(m_currentSessionId);
+    if (!session) return;
+
+    int axisNum = m_p2pAxisCombo->currentData().toInt();
+    if (!session->p2pData.contains(axisNum)) return;
+
+    const auto &points = session->p2pData[axisNum];
+    for (const auto &pt : points) {
+        int row = m_p2pPointTable->rowCount();
+        m_p2pPointTable->insertRow(row);
+        m_p2pPointTable->setItem(row, 0, new QTableWidgetItem(QString::number(pt.absoluteTime, 'f', 2)));
+        m_p2pPointTable->setItem(row, 1, new QTableWidgetItem(QString::number(pt.position, 'f', 3)));
+    }
+}
+
+void RecordingHubPage::onCreateSession()
+{
+    if (!m_sessionMgr) return;
+    QString name = m_sessionNameEdit->text().trimmed();
+    if (name.isEmpty()) name = QString("Session_%1").arg(m_sessionMgr->allSessions().size() + 1);
+
+    RecordingMode mode = static_cast<RecordingMode>(m_modeCombo->currentData().toInt());
+    m_sessionMgr->createSession(name, mode);
+    refreshSessionList();
+    m_sessionNameEdit->clear();
+}
+
+void RecordingHubPage::onDeleteSession()
+{
+    if (!m_sessionMgr) return;
+    int row = m_sessionList->currentRow();
+    if (row < 0) return;
+
+    const auto &sessions = m_sessionMgr->allSessions();
+    if (row < sessions.size()) {
+        m_sessionMgr->removeSession(sessions[row].sessionId);
+        refreshSessionList();
+    }
+}
+
+void RecordingHubPage::onSessionSelected()
+{
+    int row = m_sessionList->currentRow();
+    if (!m_sessionMgr || row < 0) return;
+
+    const auto &sessions = m_sessionMgr->allSessions();
+    if (row < sessions.size()) {
+        m_currentSessionId = sessions[row].sessionId;
+        refreshP2PTable();
+    }
+}
+
+void RecordingHubPage::onStartRecording()
+{
+    if (m_currentSessionId.isEmpty()) {
+        QMessageBox::warning(this, "경고", "세션을 먼저 선택하세요.");
+        return;
+    }
+    m_isRecording = true;
+    m_recordingElapsed = 0.0;
+    m_startRecordBtn->setEnabled(false);
+    m_stopRecordBtn->setEnabled(true);
+    m_recordStatusLabel->setText("녹화 중...");
+    m_recordStatusLabel->setStyleSheet("color: #F44336; font-size: 14px; font-weight: bold; padding: 4px;");
+    m_updateTimer->start();
+
+    auto *session = m_sessionMgr->getSession(m_currentSessionId);
+    QString mode = (session && session->mode == RecordingMode::MIDI) ? "MIDI" : "P2P";
+    if (m_engine) m_engine->startRecording(m_currentSessionId, mode);
+    emit recordingStarted(m_currentSessionId);
+}
+
+void RecordingHubPage::onStopRecording()
+{
+    m_isRecording = false;
+    m_startRecordBtn->setEnabled(true);
+    m_stopRecordBtn->setEnabled(false);
+    m_recordStatusLabel->setText("녹화 완료");
+    m_recordStatusLabel->setStyleSheet("color: #4CAF50; font-size: 14px; font-weight: bold; padding: 4px;");
+    m_updateTimer->stop();
+
+    if (m_engine) m_engine->stopRecording(m_currentSessionId);
+    emit recordingStopped(m_currentSessionId);
+}
+
+void RecordingHubPage::onAddP2PPoint()
+{
+    if (!m_sessionMgr || m_currentSessionId.isEmpty()) return;
+
+    auto *session = m_sessionMgr->getSession(m_currentSessionId);
+    if (!session) return;
+
+    int axisNum = m_p2pAxisCombo->currentData().toInt();
+    EditingPoint pt;
+    pt.absoluteTime = m_p2pTimeSpin->value();
+    pt.position = m_p2pPosSpin->value();
+
+    session->p2pData[axisNum].append(pt);
+
+    // 시간 순으로 정렬
+    std::sort(session->p2pData[axisNum].begin(), session->p2pData[axisNum].end(),
+              [](const EditingPoint &a, const EditingPoint &b) { return a.absoluteTime < b.absoluteTime; });
+
+    refreshP2PTable();
+}
+
+void RecordingHubPage::onRemoveP2PPoint()
+{
+    if (!m_sessionMgr || m_currentSessionId.isEmpty()) return;
+
+    int row = m_p2pPointTable->currentRow();
+    if (row < 0) return;
+
+    auto *session = m_sessionMgr->getSession(m_currentSessionId);
+    if (!session) return;
+
+    int axisNum = m_p2pAxisCombo->currentData().toInt();
+    if (session->p2pData.contains(axisNum) && row < session->p2pData[axisNum].size()) {
+        session->p2pData[axisNum].removeAt(row);
+        refreshP2PTable();
+    }
+}
+
+void RecordingHubPage::onUpdateTimer()
+{
+    if (m_isRecording) {
+        m_recordingElapsed += 0.1;
+        int min = static_cast<int>(m_recordingElapsed) / 60;
+        int sec = static_cast<int>(m_recordingElapsed) % 60;
+        int tenth = static_cast<int>(m_recordingElapsed * 10) % 10;
+        m_recordTimerLabel->setText(QString("%1:%2.%3").arg(min, 2, 10, QChar('0')).arg(sec, 2, 10, QChar('0')).arg(tenth));
+    }
+
+    // 모터 상태 테이블 업데이트
+    m_motorStatusTable->setRowCount(0);
+    for (auto it = m_motorStates.constBegin(); it != m_motorStates.constEnd(); ++it) {
+        int row = m_motorStatusTable->rowCount();
+        m_motorStatusTable->insertRow(row);
+        const auto &state = it.value();
+        m_motorStatusTable->setItem(row, 0, new QTableWidgetItem(QString::number(state.axisNumber)));
+        m_motorStatusTable->setItem(row, 1, new QTableWidgetItem(QString::number(state.currentPosition, 'f', 3)));
+        m_motorStatusTable->setItem(row, 2, new QTableWidgetItem(QString::number(state.currentVelocity, 'f', 3)));
+        m_motorStatusTable->setItem(row, 3, new QTableWidgetItem(state.enabled ? "ON" : "OFF"));
+        m_motorStatusTable->setItem(row, 4, new QTableWidgetItem(MotorState::controlModeToString(state.controlMode)));
+    }
+}

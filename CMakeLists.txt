@@ -10,43 +10,100 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets Network)
 
+# Core data structures
+set(CORE_SOURCES
+    core/AxisConfig.h
+    core/AxisConfig.cpp
+    core/MotorState.h
+    core/MotorState.cpp
+    core/ErrorInfo.h
+    core/ErrorInfo.cpp
+    core/MotionData.h
+    core/MotionData.cpp
+    core/SystemStateManager.h
+    core/SystemStateManager.cpp
+)
+
+# Engine communication
+set(ENGINE_SOURCES
+    engine/Protocol.h
+    engine/Protocol.cpp
+    engine/EngineClient.h
+    engine/EngineClient.cpp
+)
+
+# Common UI elements
+set(COMMON_UI_SOURCES
+    ui/common/StatusBar.h
+    ui/common/StatusBar.cpp
+    ui/common/SafetyControl.h
+    ui/common/SafetyControl.cpp
+    ui/common/LogErrorPanel.h
+    ui/common/LogErrorPanel.cpp
+)
+
+# Page UI elements
+set(PAGE_SOURCES
+    ui/pages/AxisConfigPage.h
+    ui/pages/AxisConfigPage.cpp
+    ui/pages/RangeLimitPage.h
+    ui/pages/RangeLimitPage.cpp
+    ui/pages/InitializationPage.h
+    ui/pages/InitializationPage.cpp
+    ui/pages/RecordingHubPage.h
+    ui/pages/RecordingHubPage.cpp
+    ui/pages/MotionBuilderPage.h
+    ui/pages/MotionBuilderPage.cpp
+    ui/pages/OperationSettingsPage.h
+    ui/pages/OperationSettingsPage.cpp
+)
+
+# Main application
 set(PROJECT_SOURCES
-        main.cpp
-        mainwindow.cpp
-        mainwindow.h
-        mainwindow.ui
+    main.cpp
+    mainwindow.cpp
+    mainwindow.h
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
     qt_add_executable(PRISM_MCS_V1
         MANUAL_FINALIZATION
         ${PROJECT_SOURCES}
+        ${CORE_SOURCES}
+        ${ENGINE_SOURCES}
+        ${COMMON_UI_SOURCES}
+        ${PAGE_SOURCES}
     )
-# Define target properties for Android with Qt 6 as:
-#    set_property(TARGET PRISM_MCS_V1 APPEND PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR
-#                 ${CMAKE_CURRENT_SOURCE_DIR}/android)
-# For more information, see https://doc.qt.io/qt-6/qt-add-executable.html#target-creation
 else()
     if(ANDROID)
         add_library(PRISM_MCS_V1 SHARED
             ${PROJECT_SOURCES}
+            ${CORE_SOURCES}
+            ${ENGINE_SOURCES}
+            ${COMMON_UI_SOURCES}
+            ${PAGE_SOURCES}
         )
-# Define properties for Android with Qt 5 after find_package() calls as:
-#    set(ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
     else()
         add_executable(PRISM_MCS_V1
             ${PROJECT_SOURCES}
+            ${CORE_SOURCES}
+            ${ENGINE_SOURCES}
+            ${COMMON_UI_SOURCES}
+            ${PAGE_SOURCES}
         )
     endif()
 endif()
 
-target_link_libraries(PRISM_MCS_V1 PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+target_include_directories(PRISM_MCS_V1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+target_link_libraries(PRISM_MCS_V1 PRIVATE
+    Qt${QT_VERSION_MAJOR}::Widgets
+    Qt${QT_VERSION_MAJOR}::Network
+)
 
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
-# If you are developing for iOS or macOS you should consider setting an
-# explicit, fixed bundle identifier manually though.
 if(${QT_VERSION} VERSION_LESS 6.1.0)
   set(BUNDLE_ID_OPTION MACOSX_BUNDLE_GUI_IDENTIFIER com.example.PRISM_MCS_V1)
 endif()
