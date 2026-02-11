@@ -4,20 +4,22 @@
 #include <QString>
 #include <QJsonObject>
 #include <QVector>
+#include "MotorState.h"
 
 // 모터 종류 열거형
 enum class MotorType {
-    Stepper = 0,
-    Servo,
-    Linear,
+    ACServo = 0,
+    RCServo,
+    BLDC,
     Unknown
 };
 
-// 제어 모드 열거형
-enum class ControlMode {
-    Position = 0,  // 위치 제어
-    Velocity,      // 속도 제어
-    Torque         // 토크 제어
+// 에러 제어 열거형
+enum class StopErrorLevel {
+    HardLock = 0,        // 하드락: 직접 풀 때까지, 전원 재시동 후에도 움직임 불가
+    ResetOnRestart = 1,  // 재시작시 복구: 전원 재시동 시 자동 복구
+    IgnoreWithBrake = 2, // 무시 (브레이크 제어): 에러 무시하지만 브레이크는 제어
+    AutoRetry = 3        // 자동 재시도: 일정 횟수 재시도 후 정지
 };
 
 // 축 설정 데이터 모델
@@ -29,7 +31,7 @@ struct AxisConfig {
 
     bool sensorEnabled = false;     // 센서 사용 유무
     ControlMode controlMode = ControlMode::Position;  // 제어 모드 (속도, 위치, 토크)
-    int stopErrorLevel = 0;         // 정지 에러 레벨
+    StopErrorLevel stopErrorLevel = StopErrorLevel::ResetOnRestart;  // 에러 제어
     int initOrder = 0;              // 초기화 순서
     double allowedTorquePercent = 100.0;  // 허용 토크 퍼센트
     double brakeDelayMs = 0.0;      // 브레이크 지연 시간 (ms)
@@ -46,8 +48,9 @@ struct AxisConfig {
     static QString motorTypeToString(MotorType type);
     static MotorType motorTypeFromString(const QString &str);
     
-    static QString controlModeToString(ControlMode mode);
-    static ControlMode controlModeFromString(const QString &str);
+    static QString stopErrorLevelToString(StopErrorLevel level);
+    static StopErrorLevel stopErrorLevelFromString(const QString &str);
+    static QString stopErrorLevelDescription(StopErrorLevel level);
 };
 
 // 축 설정 리스트를 관리하는 모델

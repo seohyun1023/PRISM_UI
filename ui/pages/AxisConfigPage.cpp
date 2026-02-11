@@ -41,8 +41,12 @@ void AxisConfigPage::setupUi()
     leftLayout->addWidget(listLabel);
 
     m_axisTable = new QTableWidget(this);
-    m_axisTable->setColumnCount(4);
-    m_axisTable->setHorizontalHeaderLabels({"번호", "이름", "종류", "감속비"});
+    m_axisTable->setColumnCount(13);
+    m_axisTable->setHorizontalHeaderLabels({
+        "번호", "이름", "종류", "감속비", "센서", "제어모드", 
+        "에러제어", "초기화순서", "허용토크%", "브레이크지연", 
+        "리미트Min", "리미트Max", "초기위치"
+    });
     m_axisTable->horizontalHeader()->setStretchLastSection(true);
     m_axisTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_axisTable->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -104,9 +108,9 @@ void AxisConfigPage::setupUi()
     m_numberSpin->setStyleSheet(editStyle);
 
     m_typeCombo = new QComboBox(this);
-    m_typeCombo->addItem("Stepper");
-    m_typeCombo->addItem("Servo");
-    m_typeCombo->addItem("Linear");
+    m_typeCombo->addItem("AC SERVO");
+    m_typeCombo->addItem("RC SERVO");
+    m_typeCombo->addItem("BLDC");
     m_typeCombo->setStyleSheet(editStyle);
 
     m_gearRatioSpin = new QDoubleSpinBox(this);
@@ -124,9 +128,12 @@ void AxisConfigPage::setupUi()
     m_controlModeCombo->addItem("토크");
     m_controlModeCombo->setStyleSheet(editStyle);
 
-    m_stopErrorLevelSpin = new QSpinBox(this);
-    m_stopErrorLevelSpin->setRange(0, 10);
-    m_stopErrorLevelSpin->setStyleSheet(editStyle);
+    m_stopErrorLevelCombo = new QComboBox(this);
+    m_stopErrorLevelCombo->addItem("하드락", static_cast<int>(StopErrorLevel::HardLock));
+    m_stopErrorLevelCombo->addItem("재시작시 복구", static_cast<int>(StopErrorLevel::ResetOnRestart));
+    m_stopErrorLevelCombo->addItem("무시 (브레이크 제어)", static_cast<int>(StopErrorLevel::IgnoreWithBrake));
+    m_stopErrorLevelCombo->addItem("자동 재시도", static_cast<int>(StopErrorLevel::AutoRetry));
+    m_stopErrorLevelCombo->setStyleSheet(editStyle);
 
     m_initOrderSpin = new QSpinBox(this);
     m_initOrderSpin->setRange(0, 99);
@@ -174,7 +181,7 @@ void AxisConfigPage::setupUi()
     formLayout->addRow(makeLabel("감속비:"), m_gearRatioSpin);
     formLayout->addRow(makeLabel(""), m_sensorCheck);
     formLayout->addRow(makeLabel("제어 모드:"), m_controlModeCombo);
-    formLayout->addRow(makeLabel("정지 에러 레벨:"), m_stopErrorLevelSpin);
+    formLayout->addRow(makeLabel("에러 제어:"), m_stopErrorLevelCombo);
     formLayout->addRow(makeLabel("초기화 순서:"), m_initOrderSpin);
     formLayout->addRow(makeLabel("허용 토크 퍼센트:"), m_allowedTorquePercentSpin);
     formLayout->addRow(makeLabel("브레이크 지연:"), m_brakeDelaySpin);
@@ -217,7 +224,7 @@ void AxisConfigPage::setupUi()
     actionLayout->addWidget(m_sendButton);
     rightLayout->addLayout(actionLayout);
 
-    mainLayout->addWidget(leftPanel, 2);
+    mainLayout->addWidget(leftPanel, 3);
     mainLayout->addWidget(rightPanel, 1);
 
     setStyleSheet("background-color: #1e1e1e;");
@@ -228,14 +235,34 @@ void AxisConfigPage::refreshTable()
     m_axisTable->setRowCount(0);
     if (!m_model) return;
 
+    // 제어 모드를 한글로 변환하는 헬퍼 함수
+    auto controlModeToKorean = [](ControlMode mode) -> QString {
+        switch (mode) {
+        case ControlMode::Position: return "위치";
+        case ControlMode::Velocity: return "속도";
+        case ControlMode::Torque: return "토크";
+        default: return "알 수 없음";
+        }
+    };
+
     for (int i = 0; i < m_model->count(); ++i) {
         const auto &axis = m_model->getAxis(i);
         int row = m_axisTable->rowCount();
         m_axisTable->insertRow(row);
+        
         m_axisTable->setItem(row, 0, new QTableWidgetItem(QString::number(axis.axisNumber)));
         m_axisTable->setItem(row, 1, new QTableWidgetItem(axis.axisName));
         m_axisTable->setItem(row, 2, new QTableWidgetItem(AxisConfig::motorTypeToString(axis.motorType)));
         m_axisTable->setItem(row, 3, new QTableWidgetItem(QString::number(axis.gearRatio, 'f', 3)));
+        m_axisTable->setItem(row, 4, new QTableWidgetItem(axis.sensorEnabled ? "예" : "아니오"));
+        m_axisTable->setItem(row, 5, new QTableWidgetItem(controlModeToKorean(axis.controlMode)));
+        m_axisTable->setItem(row, 6, new QTableWidgetItem(AxisConfig::stopErrorLevelToString(axis.stopErrorLevel)));
+        m_axisTable->setItem(row, 7, new QTableWidgetItem(QString::number(axis.initOrder)));
+        m_axisTable->setItem(row, 8, new QTableWidgetItem(QString::number(axis.allowedTorquePercent, 'f', 1)));
+        m_axisTable->setItem(row, 9, new QTableWidgetItem(QString::number(axis.brakeDelayMs, 'f', 1)));
+        m_axisTable->setItem(row, 10, new QTableWidgetItem(QString::number(axis.limitMin, 'f', 3)));
+        m_axisTable->setItem(row, 11, new QTableWidgetItem(QString::number(axis.limitMax, 'f', 3)));
+        m_axisTable->setItem(row, 12, new QTableWidgetItem(QString::number(axis.initialPosition, 'f', 3)));
     }
 }
 
@@ -246,10 +273,10 @@ void AxisConfigPage::onAddAxis()
     AxisConfig newAxis;
     newAxis.axisName = QString("Axis_%1").arg(m_model->count());
     newAxis.axisNumber = m_model->count();
-    newAxis.motorType = MotorType::Servo;
+    newAxis.motorType = MotorType::ACServo;
     newAxis.gearRatio = 1.0;
     newAxis.controlMode = ControlMode::Position;
-    newAxis.stopErrorLevel = 0;
+    newAxis.stopErrorLevel = StopErrorLevel::ResetOnRestart;
     newAxis.initOrder = 0;
     newAxis.allowedTorquePercent = 100.0;
     m_model->addAxis(newAxis);
@@ -297,7 +324,10 @@ void AxisConfigPage::loadAxisToForm(int index)
     if (controlModeIdx < m_controlModeCombo->count())
         m_controlModeCombo->setCurrentIndex(controlModeIdx);
     
-    m_stopErrorLevelSpin->setValue(axis.stopErrorLevel);
+    int errorLevelIdx = m_stopErrorLevelCombo->findData(static_cast<int>(axis.stopErrorLevel));
+    if (errorLevelIdx >= 0) {
+        m_stopErrorLevelCombo->setCurrentIndex(errorLevelIdx);
+    }
     m_initOrderSpin->setValue(axis.initOrder);
     m_allowedTorquePercentSpin->setValue(axis.allowedTorquePercent);
     m_brakeDelaySpin->setValue(axis.brakeDelayMs);
@@ -329,7 +359,8 @@ void AxisConfigPage::saveFormToAxis(int index)
         axis.controlMode = ControlMode::Position;
     }
     
-    axis.stopErrorLevel = m_stopErrorLevelSpin->value();
+    int errorLevelValue = m_stopErrorLevelCombo->currentData().toInt();
+    axis.stopErrorLevel = static_cast<StopErrorLevel>(errorLevelValue);
     axis.initOrder = m_initOrderSpin->value();
     axis.allowedTorquePercent = m_allowedTorquePercentSpin->value();
     axis.brakeDelayMs = m_brakeDelaySpin->value();

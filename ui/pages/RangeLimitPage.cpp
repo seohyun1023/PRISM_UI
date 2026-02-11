@@ -764,6 +764,17 @@ void RangeLimitPage::onMoveToInitialPosition()
     double targetPos = m_initialPosSpin->value();
     double velocity = 100.0; // 기본 속도
     m_engine->moveAbsolute(m_selectedAxis, targetPos, velocity);
+    
+    // UI에서 즉시 위치 업데이트 (시뮬레이션)
+    if (!m_motorStates.contains(m_selectedAxis)) {
+        MotorState state;
+        state.axisNumber = m_selectedAxis;
+        m_motorStates[m_selectedAxis] = state;
+    }
+    m_motorStates[m_selectedAxis].currentPosition = targetPos;
+    m_motorStates[m_selectedAxis].currentVelocity = 0.0;
+    m_motorStates[m_selectedAxis].isMoving = false;
+    updatePositionDisplay(m_selectedAxis);
 }
 
 void RangeLimitPage::onMoveToLimitMin()
@@ -772,6 +783,17 @@ void RangeLimitPage::onMoveToLimitMin()
     double targetPos = m_limitMinSpin->value();
     double velocity = 100.0; // 기본 속도
     m_engine->moveAbsolute(m_selectedAxis, targetPos, velocity);
+    
+    // UI에서 즉시 위치 업데이트 (시뮬레이션)
+    if (!m_motorStates.contains(m_selectedAxis)) {
+        MotorState state;
+        state.axisNumber = m_selectedAxis;
+        m_motorStates[m_selectedAxis] = state;
+    }
+    m_motorStates[m_selectedAxis].currentPosition = targetPos;
+    m_motorStates[m_selectedAxis].currentVelocity = 0.0;
+    m_motorStates[m_selectedAxis].isMoving = false;
+    updatePositionDisplay(m_selectedAxis);
 }
 
 void RangeLimitPage::onMoveToLimitMax()
@@ -780,6 +802,17 @@ void RangeLimitPage::onMoveToLimitMax()
     double targetPos = m_limitMaxSpin->value();
     double velocity = 100.0; // 기본 속도
     m_engine->moveAbsolute(m_selectedAxis, targetPos, velocity);
+    
+    // UI에서 즉시 위치 업데이트 (시뮬레이션)
+    if (!m_motorStates.contains(m_selectedAxis)) {
+        MotorState state;
+        state.axisNumber = m_selectedAxis;
+        m_motorStates[m_selectedAxis] = state;
+    }
+    m_motorStates[m_selectedAxis].currentPosition = targetPos;
+    m_motorStates[m_selectedAxis].currentVelocity = 0.0;
+    m_motorStates[m_selectedAxis].isMoving = false;
+    updatePositionDisplay(m_selectedAxis);
 }
 
 // 저장 버튼 핸들러

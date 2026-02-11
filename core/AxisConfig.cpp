@@ -9,8 +9,8 @@ QJsonObject AxisConfig::toJson() const
     obj["motorType"] = motorTypeToString(motorType);
     obj["gearRatio"] = gearRatio;
     obj["sensorEnabled"] = sensorEnabled;
-    obj["controlMode"] = controlModeToString(controlMode);
-    obj["stopErrorLevel"] = stopErrorLevel;
+    obj["controlMode"] = MotorState::controlModeToString(controlMode);
+    obj["stopErrorLevel"] = stopErrorLevelToString(stopErrorLevel);
     obj["initOrder"] = initOrder;
     obj["allowedTorquePercent"] = allowedTorquePercent;
     obj["brakeDelayMs"] = brakeDelayMs;
@@ -29,8 +29,21 @@ AxisConfig AxisConfig::fromJson(const QJsonObject &json)
     cfg.motorType = motorTypeFromString(json["motorType"].toString());
     cfg.gearRatio = json["gearRatio"].toDouble(1.0);
     cfg.sensorEnabled = json["sensorEnabled"].toBool(false);
-    cfg.controlMode = controlModeFromString(json["controlMode"].toString());
-    cfg.stopErrorLevel = json["stopErrorLevel"].toInt(0);
+    cfg.controlMode = MotorState::controlModeFromString(json["controlMode"].toString());
+    // 호환성: 정수형이면 변환, 문자열이면 파싱
+    if (json["stopErrorLevel"].isString()) {
+        cfg.stopErrorLevel = stopErrorLevelFromString(json["stopErrorLevel"].toString());
+    } else {
+        int level = json["stopErrorLevel"].toInt(1); // 기본값: ResetOnRestart
+        // 호환성: 기존 SoftStop(1)을 ResetOnRestart(1)로 매핑
+        if (level == 1) {
+            cfg.stopErrorLevel = StopErrorLevel::ResetOnRestart;
+        } else if (level >= 0 && level <= 3) {
+            cfg.stopErrorLevel = static_cast<StopErrorLevel>(level);
+        } else {
+            cfg.stopErrorLevel = StopErrorLevel::ResetOnRestart;
+        }
+    }
     cfg.initOrder = json["initOrder"].toInt(0);
     cfg.allowedTorquePercent = json["allowedTorquePercent"].toDouble(100.0);
     cfg.brakeDelayMs = json["brakeDelayMs"].toDouble(0.0);
@@ -44,37 +57,59 @@ AxisConfig AxisConfig::fromJson(const QJsonObject &json)
 QString AxisConfig::motorTypeToString(MotorType type)
 {
     switch (type) {
-    case MotorType::Stepper: return "Stepper";
-    case MotorType::Servo:   return "Servo";
-    case MotorType::Linear:  return "Linear";
+    case MotorType::ACServo: return "AC SERVO";
+    case MotorType::RCServo: return "RC SERVO";
+    case MotorType::BLDC:    return "BLDC";
     default:                 return "Unknown";
     }
 }
 
 MotorType AxisConfig::motorTypeFromString(const QString &str)
 {
-    if (str == "Stepper") return MotorType::Stepper;
-    if (str == "Servo")   return MotorType::Servo;
-    if (str == "Linear")  return MotorType::Linear;
+    if (str == "AC SERVO") return MotorType::ACServo;
+    if (str == "RC SERVO") return MotorType::RCServo;
+    if (str == "BLDC")     return MotorType::BLDC;
+    // 기존 데이터 호환성
+    if (str == "Stepper")  return MotorType::ACServo;
+    if (str == "Servo")    return MotorType::RCServo;
+    if (str == "Linear")   return MotorType::BLDC;
     return MotorType::Unknown;
 }
 
-QString AxisConfig::controlModeToString(ControlMode mode)
+QString AxisConfig::stopErrorLevelToString(StopErrorLevel level)
 {
-    switch (mode) {
-    case ControlMode::Position: return "Position";
-    case ControlMode::Velocity: return "Velocity";
-    case ControlMode::Torque:   return "Torque";
-    default:                    return "Position";
+    switch (level) {
+    case StopErrorLevel::HardLock:        return "하드락";
+    case StopErrorLevel::ResetOnRestart:  return "재시작시 복구";
+    case StopErrorLevel::IgnoreWithBrake: return "무시 (브레이크 제어)";
+    case StopErrorLevel::AutoRetry:       return "자동 재시도";
+    default:                              return "재시작시 복구";
     }
 }
 
-ControlMode AxisConfig::controlModeFromString(const QString &str)
+StopErrorLevel AxisConfig::stopErrorLevelFromString(const QString &str)
 {
-    if (str == "Position") return ControlMode::Position;
-    if (str == "Velocity") return ControlMode::Velocity;
-    if (str == "Torque")   return ControlMode::Torque;
-    return ControlMode::Position;
+    if (str == "하드락" || str == "HardLock") return StopErrorLevel::HardLock;
+    if (str == "재시작시 복구" || str == "ResetOnRestart") return StopErrorLevel::ResetOnRestart;
+    if (str == "무시 (브레이크 제어)" || str == "IgnoreWithBrake") return StopErrorLevel::IgnoreWithBrake;
+    if (str == "자동 재시도" || str == "AutoRetry") return StopErrorLevel::AutoRetry;
+    return StopErrorLevel::ResetOnRestart; // 기본값
+}
+
+QString AxisConfig::stopErrorLevelDescription(StopErrorLevel level)
+{
+    switch (level) {
+    case StopErrorLevel::HardLock:
+        return "직접 풀 때까지, 전원 재시동 후에도 움직임 불가";
+    case StopErrorLevel::ResetOnRestart:
+        return "전원 재시동 시 자동 복구";
+    case StopErrorLevel::IgnoreWithBrake:
+        return "에러 무시하지만 브레이크는 제어";
+    case StopErrorLevel::AutoRetry:
+        return "일정 횟수 재시도 후 정지";
+    default:
+        return "";
+    }
 }
 
 // AxisConfigModel

@@ -59,7 +59,7 @@ private:
     QDoubleSpinBox *m_gearRatioSpin;
     QCheckBox *m_sensorCheck;
     QComboBox *m_controlModeCombo;
-    QSpinBox *m_stopErrorLevelSpin;
+    QComboBox *m_stopErrorLevelCombo;
     QSpinBox *m_initOrderSpin;
     QDoubleSpinBox *m_allowedTorquePercentSpin;
     QDoubleSpinBox *m_brakeDelaySpin;
