@@ -39,6 +39,46 @@ private:
     double m_maxTorque =  5.0;       // Y축 최대
 };
 
+// ─── 범위 게이지 위젯 (리미트점, 초기위치, 현재위치 표시) ───
+class RangeGaugeWidget : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit RangeGaugeWidget(QWidget *parent = nullptr);
+
+    void setRange(double min, double max);
+    void setCurrentPosition(double pos);
+    void setInitialPosition(double pos);
+    void setLimitMin(double min);
+    void setLimitMax(double max);
+
+signals:
+    void limitMinChanged(double value);
+    void limitMaxChanged(double value);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+
+private:
+    enum DragHandle { None, MinHandle, MaxHandle };
+    double m_rangeMin = 0.0;
+    double m_rangeMax = 100.0;
+    double m_currentPos = 0.0;
+    double m_initialPos = 0.0;
+    double m_limitMin = 0.0;
+    double m_limitMax = 100.0;
+    
+    DragHandle m_dragHandle = None;
+    QPoint m_lastMousePos;
+    
+    DragHandle getHandleAt(const QPoint &pos);
+    double valueFromX(int x);
+    int xFromValue(double value);
+};
+
 class RangeLimitPage : public QWidget
 {
     Q_OBJECT
@@ -86,7 +126,7 @@ private:
     // 위치 표시
     QLabel *m_currentPosLabel;
     QLabel *m_currentTorqueLabel;
-    QProgressBar *m_rangeBar;
+    RangeGaugeWidget *m_rangeGauge;
     QLabel *m_rangeWarningLabel;
 
     // 토크 그래프
@@ -124,6 +164,15 @@ private:
     // Mock 토크 데이터
     QTimer *m_mockTorqueTimer;
     double m_mockTorquePhase = 0.0;
+
+    // 경고 및 정지 관리
+    bool m_limitWarningAcknowledged = false;  // 리미트 경고 확인 여부
+    bool m_torqueWarningAcknowledged = false;  // 토크 경고 확인 여부
+    bool m_isLimitExceeded = false;            // 리미트 초과 여부
+    bool m_isTorqueExceeded = false;           // 토크 초과 여부
+    
+    void checkLimitAndTorque(int axisNumber);
+    void stopAllMotion(int axisNumber);
 };
 
 #endif // RANGELIMITPAGE_H

@@ -21,7 +21,7 @@ enum class MessageType {
     CMD_INIT_ALL,               // 전체 초기화
     CMD_INIT_AXIS,              // 축별 초기화
     CMD_HOME_RETURN,            // 원점 복귀
-    CMD_ZERO_SET,               // 제로셋 (현재 위치를 0으로 설정)
+    CMD_ZERO_SET,               // zero setting (현재 위치를 0으로 설정)
     CMD_LIMIT_SEARCH,           // 리미트 탐색
     CMD_SET_RANGE,              // 레인지 설정
     CMD_JOG_CW,                 // 조그운전 시계방향

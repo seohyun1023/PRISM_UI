@@ -200,6 +200,7 @@ void MainWindow::setupConnections()
         connect(m_safetyControl, &SafetyControlWidget::emergencyStopClicked, this, &MainWindow::onEmergencyStop);
         connect(m_safetyControl, &SafetyControlWidget::stopClicked, this, &MainWindow::onStopAll);
         connect(m_safetyControl, &SafetyControlWidget::disableAllMotorsClicked, this, &MainWindow::onDisableAllMotors);
+        connect(m_safetyControl, &SafetyControlWidget::homeClicked, this, &MainWindow::onHome);
     }
 
     // 상태 관리
@@ -353,6 +354,22 @@ void MainWindow::onDisableAllMotors()
     log.level = ErrorLevel::Warning;
     log.source = "UI";
     log.message = "전체 모터 비활성화 명령 전송";
+    if (m_logPanel) m_logPanel->addLog(log);
+}
+
+void MainWindow::onHome()
+{
+    if (m_engine) {
+        for (int i = 0; i < m_axisModel.count(); ++i) {
+            m_engine->homeReturn(m_axisModel.getAxis(i).axisNumber);
+        }
+    }
+
+    LogEntry log;
+    log.timestamp = QDateTime::currentDateTime();
+    log.level = ErrorLevel::Info;
+    log.source = "UI";
+    log.message = "전체 모터 초기 위치(HOME) 복귀 명령 전송";
     if (m_logPanel) m_logPanel->addLog(log);
 }
 

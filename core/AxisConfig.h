@@ -36,8 +36,8 @@ struct AxisConfig {
     double allowedTorquePercent = 100.0;  // 허용 토크 퍼센트
     double brakeDelayMs = 0.0;      // 브레이크 지연 시간 (ms)
 
-    double limitMin = 0.0;          // 모터 리미트 점 (최소)
-    double limitMax = 0.0;          // 모터 리미트 점 (최대)
+    double limitMin = -90.0;        // 모터 리미트 점 (최소)
+    double limitMax = 90.0;         // 모터 리미트 점 (최대)
     double initialPosition = 0.0;   // 초기 위치
 
     bool rangeConfigured = false;   // 레인지 설정 완료 여부

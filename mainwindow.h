@@ -41,6 +41,7 @@ private slots:
     void onEmergencyStop();
     void onStopAll();
     void onDisableAllMotors();
+    void onHome();
     void onPageAccessChanged();
     void onConfigurationChanged();
     void onRangeConfigured(int axisNumber);

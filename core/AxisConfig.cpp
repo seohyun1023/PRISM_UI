@@ -47,8 +47,8 @@ AxisConfig AxisConfig::fromJson(const QJsonObject &json)
     cfg.initOrder = json["initOrder"].toInt(0);
     cfg.allowedTorquePercent = json["allowedTorquePercent"].toDouble(100.0);
     cfg.brakeDelayMs = json["brakeDelayMs"].toDouble(0.0);
-    cfg.limitMin = json["limitMin"].toDouble(0.0);
-    cfg.limitMax = json["limitMax"].toDouble(0.0);
+    cfg.limitMin = json["limitMin"].toDouble(-90.0);
+    cfg.limitMax = json["limitMax"].toDouble(90.0);
     cfg.initialPosition = json["initialPosition"].toDouble(0.0);
     cfg.rangeConfigured = json["rangeConfigured"].toBool(false);
     return cfg;

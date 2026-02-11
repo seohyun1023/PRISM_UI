@@ -6,86 +6,26 @@
 #include <QTableWidgetItem>
 #include <QMessageBox>
 #include <QScrollArea>
+#include <QDialogButtonBox>
 
-AxisConfigPage::AxisConfigPage(EngineClient *engine, QWidget *parent)
-    : QWidget(parent)
-    , m_engine(engine)
+// ============================================
+// AxisDetailDialog 구현
+// ============================================
+
+AxisDetailDialog::AxisDetailDialog(QWidget *parent)
+    : QDialog(parent)
 {
+    setWindowTitle("축 상세 정보");
+    setModal(true);
+    resize(500, 700);
     setupUi();
 }
 
-void AxisConfigPage::setAxisModel(AxisConfigModel *model)
+void AxisDetailDialog::setupUi()
 {
-    m_model = model;
-    refreshTable();
-}
-
-AxisConfigModel* AxisConfigPage::axisModel() const
-{
-    return m_model;
-}
-
-void AxisConfigPage::setupUi()
-{
-    auto *mainLayout = new QHBoxLayout(this);
-    mainLayout->setContentsMargins(12, 12, 12, 12);
+    auto *mainLayout = new QVBoxLayout(this);
+    mainLayout->setContentsMargins(16, 16, 16, 16);
     mainLayout->setSpacing(12);
-
-    // 좌측: 축 리스트
-    auto *leftPanel = new QWidget(this);
-    auto *leftLayout = new QVBoxLayout(leftPanel);
-    leftLayout->setContentsMargins(0, 0, 0, 0);
-
-    auto *listLabel = new QLabel("축 리스트", this);
-    listLabel->setStyleSheet("font-size: 16px; font-weight: bold; color: #eee; padding: 4px;");
-    leftLayout->addWidget(listLabel);
-
-    m_axisTable = new QTableWidget(this);
-    m_axisTable->setColumnCount(13);
-    m_axisTable->setHorizontalHeaderLabels({
-        "번호", "이름", "종류", "감속비", "센서", "제어모드", 
-        "에러제어", "초기화순서", "허용토크%", "브레이크지연", 
-        "리미트Min", "리미트Max", "초기위치"
-    });
-    m_axisTable->horizontalHeader()->setStretchLastSection(true);
-    m_axisTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_axisTable->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_axisTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_axisTable->setStyleSheet(
-        "QTableWidget { background: #252525; color: #ccc; gridline-color: #333; border: 1px solid #444; }"
-        "QTableWidget::item:selected { background: #1565C0; }"
-        "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 4px; }"
-    );
-    connect(m_axisTable, &QTableWidget::cellClicked, this, &AxisConfigPage::onAxisSelected);
-    leftLayout->addWidget(m_axisTable);
-
-    auto *btnLayout = new QHBoxLayout();
-    m_addButton = new QPushButton("+ 축 추가", this);
-    m_addButton->setStyleSheet(
-        "QPushButton { background: #388E3C; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
-        "QPushButton:hover { background: #43A047; }"
-    );
-    connect(m_addButton, &QPushButton::clicked, this, &AxisConfigPage::onAddAxis);
-
-    m_removeButton = new QPushButton("- 축 삭제", this);
-    m_removeButton->setStyleSheet(
-        "QPushButton { background: #C62828; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
-        "QPushButton:hover { background: #E53935; }"
-    );
-    connect(m_removeButton, &QPushButton::clicked, this, &AxisConfigPage::onRemoveAxis);
-
-    btnLayout->addWidget(m_addButton);
-    btnLayout->addWidget(m_removeButton);
-    leftLayout->addLayout(btnLayout);
-
-    // 우측: 상세 편집 폼
-    auto *rightPanel = new QWidget(this);
-    auto *rightLayout = new QVBoxLayout(rightPanel);
-    rightLayout->setContentsMargins(0, 0, 0, 0);
-
-    auto *detailLabel = new QLabel("축 상세 정보", this);
-    detailLabel->setStyleSheet("font-size: 16px; font-weight: bold; color: #eee; padding: 4px;");
-    rightLayout->addWidget(detailLabel);
 
     auto *scrollArea = new QScrollArea(this);
     scrollArea->setWidgetResizable(true);
@@ -155,18 +95,21 @@ void AxisConfigPage::setupUi()
     m_limitMinSpin->setRange(-999999, 999999);
     m_limitMinSpin->setDecimals(3);
     m_limitMinSpin->setSuffix(" deg");
+    m_limitMinSpin->setValue(-90.0);
     m_limitMinSpin->setStyleSheet(editStyle);
 
     m_limitMaxSpin = new QDoubleSpinBox(this);
     m_limitMaxSpin->setRange(-999999, 999999);
     m_limitMaxSpin->setDecimals(3);
     m_limitMaxSpin->setSuffix(" deg");
+    m_limitMaxSpin->setValue(90.0);
     m_limitMaxSpin->setStyleSheet(editStyle);
 
     m_initialPosSpin = new QDoubleSpinBox(this);
     m_initialPosSpin->setRange(-999999, 999999);
     m_initialPosSpin->setDecimals(3);
     m_initialPosSpin->setSuffix(" deg");
+    m_initialPosSpin->setValue(0.0);
     m_initialPosSpin->setStyleSheet(editStyle);
 
     auto makeLabel = [&](const QString &text) {
@@ -190,42 +133,204 @@ void AxisConfigPage::setupUi()
     formLayout->addRow(makeLabel("초기 위치:"), m_initialPosSpin);
 
     scrollArea->setWidget(formWidget);
-    rightLayout->addWidget(scrollArea);
+    mainLayout->addWidget(scrollArea);
 
     // 유효성 검사 라벨
     m_validationLabel = new QLabel("", this);
     m_validationLabel->setStyleSheet("color: #FF9800; padding: 4px;");
-    rightLayout->addWidget(m_validationLabel);
+    mainLayout->addWidget(m_validationLabel);
 
-    // Diff 라벨
-    m_diffLabel = new QLabel("", this);
-    m_diffLabel->setStyleSheet("color: #64B5F6; padding: 4px; font-size: 11px;");
-    m_diffLabel->setWordWrap(true);
-    rightLayout->addWidget(m_diffLabel);
-
-    // 버튼
-    auto *actionLayout = new QHBoxLayout();
-    m_applyButton = new QPushButton("적용", this);
-    m_applyButton->setStyleSheet(
+    // 버튼 박스
+    auto *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttonBox->button(QDialogButtonBox::Ok)->setText("적용");
+    buttonBox->button(QDialogButtonBox::Ok)->setStyleSheet(
         "QPushButton { background: #1565C0; color: white; font-weight: bold; padding: 8px 16px; border-radius: 4px; }"
         "QPushButton:hover { background: #1976D2; }"
     );
-    connect(m_applyButton, &QPushButton::clicked, this, &AxisConfigPage::onApplyChanges);
+    buttonBox->button(QDialogButtonBox::Cancel)->setText("취소");
+    buttonBox->button(QDialogButtonBox::Cancel)->setStyleSheet(
+        "QPushButton { background: #555; color: white; padding: 8px 16px; border-radius: 4px; }"
+        "QPushButton:hover { background: #666; }"
+    );
+    connect(buttonBox, &QDialogButtonBox::accepted, this, &AxisDetailDialog::onApply);
+    connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    mainLayout->addWidget(buttonBox);
 
-    m_sendButton = new QPushButton("엔진 전송", this);
-    m_sendButton->setStyleSheet(
-        "QPushButton { background: #E65100; color: white; font-weight: bold; padding: 8px 16px; border-radius: 4px; }"
+    setStyleSheet("background-color: #1e1e1e; color: #ccc;");
+}
+
+void AxisDetailDialog::loadAxis(const AxisConfig &axis)
+{
+    m_nameEdit->setText(axis.axisName);
+    m_numberSpin->setValue(axis.axisNumber);
+
+    int typeIdx = static_cast<int>(axis.motorType);
+    if (typeIdx < m_typeCombo->count())
+        m_typeCombo->setCurrentIndex(typeIdx);
+
+    m_gearRatioSpin->setValue(axis.gearRatio);
+    m_sensorCheck->setChecked(axis.sensorEnabled);
+    
+    int controlModeIdx = static_cast<int>(axis.controlMode);
+    if (controlModeIdx < m_controlModeCombo->count())
+        m_controlModeCombo->setCurrentIndex(controlModeIdx);
+    
+    int errorLevelIdx = m_stopErrorLevelCombo->findData(static_cast<int>(axis.stopErrorLevel));
+    if (errorLevelIdx >= 0) {
+        m_stopErrorLevelCombo->setCurrentIndex(errorLevelIdx);
+    }
+    m_initOrderSpin->setValue(axis.initOrder);
+    m_allowedTorquePercentSpin->setValue(axis.allowedTorquePercent);
+    m_brakeDelaySpin->setValue(axis.brakeDelayMs);
+    m_limitMinSpin->setValue(axis.limitMin);
+    m_limitMaxSpin->setValue(axis.limitMax);
+    m_initialPosSpin->setValue(axis.initialPosition);
+}
+
+AxisConfig AxisDetailDialog::getAxis() const
+{
+    AxisConfig axis;
+    axis.axisName = m_nameEdit->text();
+    axis.axisNumber = m_numberSpin->value();
+    axis.motorType = AxisConfig::motorTypeFromString(m_typeCombo->currentText());
+    axis.gearRatio = m_gearRatioSpin->value();
+    axis.sensorEnabled = m_sensorCheck->isChecked();
+    
+    // 제어 모드 변환 (한글 -> 영문)
+    QString controlModeText = m_controlModeCombo->currentText();
+    if (controlModeText == "위치") {
+        axis.controlMode = ControlMode::Position;
+    } else if (controlModeText == "속도") {
+        axis.controlMode = ControlMode::Velocity;
+    } else if (controlModeText == "토크") {
+        axis.controlMode = ControlMode::Torque;
+    } else {
+        axis.controlMode = ControlMode::Position;
+    }
+    
+    int errorLevelValue = m_stopErrorLevelCombo->currentData().toInt();
+    axis.stopErrorLevel = static_cast<StopErrorLevel>(errorLevelValue);
+    axis.initOrder = m_initOrderSpin->value();
+    axis.allowedTorquePercent = m_allowedTorquePercentSpin->value();
+    axis.brakeDelayMs = m_brakeDelaySpin->value();
+    axis.limitMin = m_limitMinSpin->value();
+    axis.limitMax = m_limitMaxSpin->value();
+    axis.initialPosition = m_initialPosSpin->value();
+
+    return axis;
+}
+
+bool AxisDetailDialog::validateForm()
+{
+    if (m_nameEdit->text().trimmed().isEmpty()) {
+        m_validationLabel->setText("축 이름을 입력하세요.");
+        return false;
+    }
+    if (m_limitMinSpin->value() >= m_limitMaxSpin->value()) {
+        m_validationLabel->setText("리미트 Min은 Max보다 작아야 합니다.");
+        return false;
+    }
+    m_validationLabel->setText("");
+    return true;
+}
+
+void AxisDetailDialog::onApply()
+{
+    if (!validateForm()) {
+        return;
+    }
+    emit applyRequested();
+    accept();
+}
+
+// ============================================
+// AxisConfigPage 구현
+// ============================================
+
+AxisConfigPage::AxisConfigPage(EngineClient *engine, QWidget *parent)
+    : QWidget(parent)
+    , m_engine(engine)
+{
+    m_detailDialog = new AxisDetailDialog(this);
+    connect(m_detailDialog, &AxisDetailDialog::applyRequested, this, &AxisConfigPage::onDetailDialogApply);
+    setupUi();
+}
+
+void AxisConfigPage::setAxisModel(AxisConfigModel *model)
+{
+    m_model = model;
+    refreshTable();
+}
+
+AxisConfigModel* AxisConfigPage::axisModel() const
+{
+    return m_model;
+}
+
+void AxisConfigPage::setupUi()
+{
+    auto *mainLayout = new QVBoxLayout(this);  // QHBoxLayout -> QVBoxLayout로 변경
+    mainLayout->setContentsMargins(12, 12, 12, 12);
+    mainLayout->setSpacing(12);
+
+    // 축 리스트만 전체 화면에 표시
+    auto *listLabel = new QLabel("축 리스트", this);
+    listLabel->setStyleSheet("font-size: 16px; font-weight: bold; color: #eee; padding: 4px;");
+    mainLayout->addWidget(listLabel);
+
+    m_axisTable = new QTableWidget(this);
+    m_axisTable->setColumnCount(13);
+    m_axisTable->setHorizontalHeaderLabels({
+        "번호", "이름", "종류", "감속비", "센서", "제어모드", 
+        "에러제어", "초기화순서", "허용토크%", "브레이크지연", 
+        "리미트Min", "리미트Max", "초기위치"
+    });
+    m_axisTable->horizontalHeader()->setStretchLastSection(true);
+    m_axisTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_axisTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_axisTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_axisTable->setStyleSheet(
+        "QTableWidget { background: #252525; color: #ccc; gridline-color: #333; border: 1px solid #444; }"
+        "QTableWidget::item:selected { background: #1565C0; }"
+        "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 4px; }"
+    );
+    connect(m_axisTable, &QTableWidget::cellClicked, this, &AxisConfigPage::onAxisSelected);
+    mainLayout->addWidget(m_axisTable, 1);  // 전체 공간 차지
+
+    // 버튼 레이아웃
+    auto *btnLayout = new QHBoxLayout();
+    m_addButton = new QPushButton("+ 축 추가", this);
+    m_addButton->setStyleSheet(
+        "QPushButton { background: #388E3C; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
+        "QPushButton:hover { background: #43A047; }"
+    );
+    connect(m_addButton, &QPushButton::clicked, this, &AxisConfigPage::onAddAxis);
+
+    m_removeButton = new QPushButton("- 축 삭제", this);
+    m_removeButton->setStyleSheet(
+        "QPushButton { background: #C62828; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
+        "QPushButton:hover { background: #E53935; }"
+    );
+    connect(m_removeButton, &QPushButton::clicked, this, &AxisConfigPage::onRemoveAxis);
+
+    // 엔진 전송 버튼 추가
+    auto *sendButton = new QPushButton("엔진 전송", this);
+    sendButton->setStyleSheet(
+        "QPushButton { background: #E65100; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
         "QPushButton:hover { background: #F57C00; }"
     );
-    connect(m_sendButton, &QPushButton::clicked, this, &AxisConfigPage::onSendToEngine);
+    connect(sendButton, &QPushButton::clicked, this, [this]() {
+        if (!m_model || !m_engine) return;
+        QJsonObject configJson = m_model->toJson();
+        m_engine->setAxisConfig(configJson);
+        QMessageBox::information(this, "전송 완료", "엔진에 설정을 전송했습니다.");
+    });
 
-    actionLayout->addStretch();
-    actionLayout->addWidget(m_applyButton);
-    actionLayout->addWidget(m_sendButton);
-    rightLayout->addLayout(actionLayout);
-
-    mainLayout->addWidget(leftPanel, 3);
-    mainLayout->addWidget(rightPanel, 1);
+    btnLayout->addWidget(m_addButton);
+    btnLayout->addWidget(m_removeButton);
+    btnLayout->addStretch();
+    btnLayout->addWidget(sendButton);
+    mainLayout->addLayout(btnLayout);
 
     setStyleSheet("background-color: #1e1e1e;");
 }
@@ -279,6 +384,9 @@ void AxisConfigPage::onAddAxis()
     newAxis.stopErrorLevel = StopErrorLevel::ResetOnRestart;
     newAxis.initOrder = 0;
     newAxis.allowedTorquePercent = 100.0;
+    newAxis.limitMin = -90.0;
+    newAxis.limitMax = 90.0;
+    newAxis.initialPosition = 0.0;
     m_model->addAxis(newAxis);
     refreshTable();
     emit configurationChanged();
@@ -301,111 +409,20 @@ void AxisConfigPage::onRemoveAxis()
 void AxisConfigPage::onAxisSelected(int row, int col)
 {
     Q_UNUSED(col);
+    if (!m_model || row < 0 || row >= m_model->count()) return;
+    
     m_selectedIndex = row;
-    loadAxisToForm(row);
+    const auto &axis = m_model->getAxis(row);
+    m_detailDialog->loadAxis(axis);
+    m_detailDialog->exec();  // 팝업 다이얼로그 표시
 }
 
-void AxisConfigPage::loadAxisToForm(int index)
+void AxisConfigPage::onDetailDialogApply()
 {
-    if (!m_model || index < 0 || index >= m_model->count()) return;
-
-    const auto &axis = m_model->getAxis(index);
-    m_nameEdit->setText(axis.axisName);
-    m_numberSpin->setValue(axis.axisNumber);
-
-    int typeIdx = static_cast<int>(axis.motorType);
-    if (typeIdx < m_typeCombo->count())
-        m_typeCombo->setCurrentIndex(typeIdx);
-
-    m_gearRatioSpin->setValue(axis.gearRatio);
-    m_sensorCheck->setChecked(axis.sensorEnabled);
+    if (m_selectedIndex < 0 || !m_model) return;
     
-    int controlModeIdx = static_cast<int>(axis.controlMode);
-    if (controlModeIdx < m_controlModeCombo->count())
-        m_controlModeCombo->setCurrentIndex(controlModeIdx);
-    
-    int errorLevelIdx = m_stopErrorLevelCombo->findData(static_cast<int>(axis.stopErrorLevel));
-    if (errorLevelIdx >= 0) {
-        m_stopErrorLevelCombo->setCurrentIndex(errorLevelIdx);
-    }
-    m_initOrderSpin->setValue(axis.initOrder);
-    m_allowedTorquePercentSpin->setValue(axis.allowedTorquePercent);
-    m_brakeDelaySpin->setValue(axis.brakeDelayMs);
-    m_limitMinSpin->setValue(axis.limitMin);
-    m_limitMaxSpin->setValue(axis.limitMax);
-    m_initialPosSpin->setValue(axis.initialPosition);
-}
-
-void AxisConfigPage::saveFormToAxis(int index)
-{
-    if (!m_model || index < 0 || index >= m_model->count()) return;
-
-    AxisConfig axis = m_model->getAxis(index);
-    axis.axisName = m_nameEdit->text();
-    axis.axisNumber = m_numberSpin->value();
-    axis.motorType = AxisConfig::motorTypeFromString(m_typeCombo->currentText());
-    axis.gearRatio = m_gearRatioSpin->value();
-    axis.sensorEnabled = m_sensorCheck->isChecked();
-    
-    // 제어 모드 변환 (한글 -> 영문)
-    QString controlModeText = m_controlModeCombo->currentText();
-    if (controlModeText == "위치") {
-        axis.controlMode = ControlMode::Position;
-    } else if (controlModeText == "속도") {
-        axis.controlMode = ControlMode::Velocity;
-    } else if (controlModeText == "토크") {
-        axis.controlMode = ControlMode::Torque;
-    } else {
-        axis.controlMode = ControlMode::Position;
-    }
-    
-    int errorLevelValue = m_stopErrorLevelCombo->currentData().toInt();
-    axis.stopErrorLevel = static_cast<StopErrorLevel>(errorLevelValue);
-    axis.initOrder = m_initOrderSpin->value();
-    axis.allowedTorquePercent = m_allowedTorquePercentSpin->value();
-    axis.brakeDelayMs = m_brakeDelaySpin->value();
-    axis.limitMin = m_limitMinSpin->value();
-    axis.limitMax = m_limitMaxSpin->value();
-    axis.initialPosition = m_initialPosSpin->value();
-
-    m_model->updateAxis(index, axis);
-}
-
-bool AxisConfigPage::validateForm()
-{
-    if (m_nameEdit->text().trimmed().isEmpty()) {
-        m_validationLabel->setText("축 이름을 입력하세요.");
-        return false;
-    }
-    if (m_limitMinSpin->value() >= m_limitMaxSpin->value()) {
-        m_validationLabel->setText("리미트 Min은 Max보다 작아야 합니다.");
-        return false;
-    }
-    m_validationLabel->setText("");
-    return true;
-}
-
-void AxisConfigPage::onApplyChanges()
-{
-    if (m_selectedIndex < 0) return;
-    if (!validateForm()) return;
-
-    saveFormToAxis(m_selectedIndex);
+    AxisConfig updatedAxis = m_detailDialog->getAxis();
+    m_model->updateAxis(m_selectedIndex, updatedAxis);
     refreshTable();
-    showDiff();
     emit configurationChanged();
-}
-
-void AxisConfigPage::onSendToEngine()
-{
-    if (!m_model || !m_engine) return;
-
-    QJsonObject configJson = m_model->toJson();
-    m_engine->setAxisConfig(configJson);
-    m_diffLabel->setText("엔진에 설정을 전송했습니다.");
-}
-
-void AxisConfigPage::showDiff()
-{
-    m_diffLabel->setText("로컬 설정이 변경되었습니다. '엔진 전송'을 눌러 동기화하세요.");
 }

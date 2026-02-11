@@ -19,6 +19,7 @@ signals:
     void emergencyStopClicked();
     void stopClicked();
     void disableAllMotorsClicked();
+    void homeClicked();
 
 private:
     void setupUi();
@@ -26,6 +27,7 @@ private:
     QPushButton *m_estopButton;
     QPushButton *m_stopButton;
     QPushButton *m_disableButton;
+    QPushButton *m_homeButton;
     bool m_locked = false;
 };
 

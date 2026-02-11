@@ -15,32 +15,7 @@
 #include "../../core/MotionData.h"
 #include "../../core/AxisConfig.h"
 #include "../../engine/EngineClient.h"
-
-// 간단한 타임라인 위젯
-class TimelineWidget : public QWidget
-{
-    Q_OBJECT
-
-public:
-    explicit TimelineWidget(QWidget *parent = nullptr);
-
-    void setPoints(const QVector<EditingPoint> &points);
-    void setDuration(double duration);
-    void setCurrentTime(double time);
-
-signals:
-    void timeClicked(double time);
-    void pointMoved(int index, double newTime, double newPos);
-
-protected:
-    void paintEvent(QPaintEvent *event) override;
-    void mousePressEvent(QMouseEvent *event) override;
-
-private:
-    QVector<EditingPoint> m_points;
-    double m_duration = 10.0;
-    double m_currentTime = 0.0;
-};
+#include "../../mvp/views/TimelineWidget.h"
 
 class MotionBuilderPage : public QWidget
 {

@@ -16,6 +16,241 @@
 #include <QRadioButton>
 #include <QButtonGroup>
 #include <QLabel>
+#include <QMouseEvent>
+
+// ═══════════════════════════════════════════════════════════════
+//  RangeGaugeWidget 구현
+// ═══════════════════════════════════════════════════════════════
+RangeGaugeWidget::RangeGaugeWidget(QWidget *parent)
+    : QWidget(parent)
+{
+    setMinimumHeight(20);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+void RangeGaugeWidget::setRange(double min, double max)
+{
+    m_rangeMin = min;
+    m_rangeMax = max;
+    update();
+}
+
+void RangeGaugeWidget::setCurrentPosition(double pos)
+{
+    m_currentPos = pos;
+    update();
+}
+
+void RangeGaugeWidget::setInitialPosition(double pos)
+{
+    m_initialPos = pos;
+    update();
+}
+
+void RangeGaugeWidget::setLimitMin(double min)
+{
+    m_limitMin = min;
+    update();
+}
+
+void RangeGaugeWidget::setLimitMax(double max)
+{
+    m_limitMax = max;
+    update();
+}
+
+void RangeGaugeWidget::paintEvent(QPaintEvent * /*event*/)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    int w = width();
+    int h = height();
+    int barHeight = 14;
+    int barTop = (h - barHeight) / 2;
+    int margin = 2;
+    int barWidth = w - margin * 2;
+
+    // 배경 (게이지바)
+    QRect barRect(margin, barTop, barWidth, barHeight);
+    painter.fillRect(barRect, QColor(0x33, 0x33, 0x33));
+    painter.setPen(QPen(QColor(0x44, 0x44, 0x44), 1));
+    painter.drawRoundedRect(barRect, 7, 7);
+
+    // 범위가 유효한 경우에만 표시
+    if (m_limitMax > m_limitMin) {
+        // m_limitMin~m_limitMax가 게이지의 중앙 2/3을 차지하도록 스케일 계산
+        double limitRange = m_limitMax - m_limitMin;
+        double totalRange = limitRange * 1.5;
+        double marginValue = limitRange * 0.25;
+        double displayMin = m_limitMin - marginValue;
+        double displayMax = m_limitMax + marginValue;
+        
+        // 리미트 Min과 Max 위치 계산
+        int limitMinX = xFromValue(m_limitMin);
+        int limitMaxX = xFromValue(m_limitMax);
+        
+        // limitMin~limitMax 사이 초록색 영역 표시 (움직일 수 있는 부분)
+        int greenLeft = qMax(margin, limitMinX);
+        int greenRight = qMin(margin + barWidth, limitMaxX);
+        if (greenRight > greenLeft) {
+            QRect greenRect(greenLeft, barTop, greenRight - greenLeft, barHeight);
+            QLinearGradient grad(greenRect.left(), 0, greenRect.right(), 0);
+            grad.setColorAt(0.0, QColor(0x38, 0x8E, 0x3C));
+            grad.setColorAt(1.0, QColor(0x4C, 0xAF, 0x50));
+            painter.setBrush(grad);
+            painter.setPen(Qt::NoPen);
+            painter.drawRoundedRect(greenRect, 6, 6);
+        }
+        
+        // 리미트 Min 표시 (파란 동그라미) - 드래그 가능
+        painter.setPen(QPen(QColor(0x42, 0xA5, 0xF5), 2));
+        painter.setBrush(QColor(0x42, 0xA5, 0xF5));
+        painter.drawEllipse(QPoint(limitMinX, barTop + barHeight / 2), 7, 7);
+
+        // 리미트 Max 표시 (파란 동그라미) - 드래그 가능
+        painter.setBrush(QColor(0x42, 0xA5, 0xF5));
+        painter.drawEllipse(QPoint(limitMaxX, barTop + barHeight / 2), 7, 7);
+        
+        // 현재 위치 표시 (빨간 동그라미) - 게이지 밖으로도 표시 가능
+        int currentX = xFromValue(m_currentPos);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0xFF, 0x44, 0x44)); // 빨간색
+        painter.drawEllipse(QPoint(currentX, barTop + barHeight / 2), 6, 6);
+
+        // 초기 위치 표시 (노란 동그라미) - 게이지 밖으로도 표시 가능
+        int initialX = xFromValue(m_initialPos);
+        painter.setBrush(QColor(0xFF, 0xCC, 0x00)); // 노란색
+        painter.drawEllipse(QPoint(initialX, barTop + barHeight / 2), 5, 5);
+    }
+}
+
+RangeGaugeWidget::DragHandle RangeGaugeWidget::getHandleAt(const QPoint &pos)
+{
+    int barHeight = 14;
+    int barTop = (height() - barHeight) / 2;
+    int handleRadius = 7;
+    
+    int minX = xFromValue(m_limitMin);
+    int maxX = xFromValue(m_limitMax);
+    
+    QPoint minCenter(minX, barTop + barHeight / 2);
+    QPoint maxCenter(maxX, barTop + barHeight / 2);
+    
+    int minDist = (pos - minCenter).manhattanLength();
+    int maxDist = (pos - maxCenter).manhattanLength();
+    
+    if (minDist < handleRadius * 2) {
+        return MinHandle;
+    } else if (maxDist < handleRadius * 2) {
+        return MaxHandle;
+    }
+    
+    return None;
+}
+
+double RangeGaugeWidget::valueFromX(int x)
+{
+    int w = width();
+    int margin = 2;
+    int barWidth = w - margin * 2;
+    
+    if (m_limitMax <= m_limitMin) {
+        return m_limitMin;
+    }
+    
+    // m_limitMin~m_limitMax가 게이지의 중앙 2/3을 차지하도록 스케일 계산
+    double limitRange = m_limitMax - m_limitMin;
+    // limitRange가 2/3을 차지하므로, 전체 범위는 limitRange / (2/3) = limitRange * 1.5
+    double totalRange = limitRange * 1.5;
+    // 좌우 여백: (totalRange - limitRange) / 2 = limitRange * 0.25
+    double marginValue = limitRange * 0.25;
+    double displayMin = m_limitMin - marginValue;
+    double displayMax = m_limitMax + marginValue;
+    
+    // X 좌표를 값으로 변환
+    double ratio = static_cast<double>(x - margin) / barWidth;
+    return displayMin + ratio * (displayMax - displayMin);
+}
+
+int RangeGaugeWidget::xFromValue(double value)
+{
+    int w = width();
+    int margin = 2;
+    int barWidth = w - margin * 2;
+    
+    if (m_limitMax <= m_limitMin) {
+        return margin;
+    }
+    
+    // m_limitMin~m_limitMax가 게이지의 중앙 2/3을 차지하도록 스케일 계산
+    double limitRange = m_limitMax - m_limitMin;
+    double totalRange = limitRange * 1.5;
+    double marginValue = limitRange * 0.25;
+    double displayMin = m_limitMin - marginValue;
+    double displayMax = m_limitMax + marginValue;
+    
+    // 값을 X 좌표로 변환
+    double range = displayMax - displayMin;
+    if (range <= 0) {
+        return margin;
+    }
+    
+    double ratio = (value - displayMin) / range;
+    return margin + static_cast<int>(ratio * barWidth);
+}
+
+void RangeGaugeWidget::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_dragHandle = getHandleAt(event->pos());
+        m_lastMousePos = event->pos();
+        if (m_dragHandle != None) {
+            setCursor(Qt::SizeHorCursor);
+        }
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void RangeGaugeWidget::mouseMoveEvent(QMouseEvent *event)
+{
+    if (m_dragHandle != None && (event->buttons() & Qt::LeftButton)) {
+        int w = width();
+        int margin = 2;
+        int barWidth = w - margin * 2;
+        
+        // 마우스 위치를 값으로 변환 (게이지 밖으로도 이동 가능)
+        double newValue = valueFromX(event->pos().x());
+        
+        if (m_dragHandle == MinHandle) {
+            m_limitMin = newValue;
+            emit limitMinChanged(newValue);
+        } else if (m_dragHandle == MaxHandle) {
+            m_limitMax = newValue;
+            emit limitMaxChanged(newValue);
+        }
+        
+        update();
+        m_lastMousePos = event->pos();
+    } else {
+        DragHandle handle = getHandleAt(event->pos());
+        if (handle != None) {
+            setCursor(Qt::SizeHorCursor);
+        } else {
+            setCursor(Qt::ArrowCursor);
+        }
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void RangeGaugeWidget::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_dragHandle = None;
+        setCursor(Qt::ArrowCursor);
+    }
+    QWidget::mouseReleaseEvent(event);
+}
 
 // ═══════════════════════════════════════════════════════════════
 //  TorqueGraphWidget 구현
@@ -322,24 +557,28 @@ void RangeLimitPage::setupUi()
 
     stateInnerLayout->addLayout(cardsLayout);
 
-    // 범위 바
+    // 범위 게이지
     auto *barRow = new QHBoxLayout();
     auto *barLabel = new QLabel("범위:", this);
     barLabel->setStyleSheet(labelStyle);
     barLabel->setFixedWidth(40);
-    m_rangeBar = new QProgressBar(this);
-    m_rangeBar->setRange(0, 100);
-    m_rangeBar->setValue(50);
-    m_rangeBar->setTextVisible(false);
-    m_rangeBar->setFixedHeight(14);
-    m_rangeBar->setStyleSheet(
-        "QProgressBar { background: #333; border: 1px solid #444; border-radius: 7px; }"
-        "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-        "  stop:0 #388E3C, stop:1 #4CAF50); border-radius: 6px; }"
-    );
+    m_rangeGauge = new RangeGaugeWidget(this);
+    m_rangeGauge->setFixedHeight(20);
     barRow->addWidget(barLabel);
-    barRow->addWidget(m_rangeBar, 1);
+    barRow->addWidget(m_rangeGauge, 1);
     stateInnerLayout->addLayout(barRow);
+    
+    // 범위 게이지 드래그 시 스핀박스 업데이트
+    connect(m_rangeGauge, &RangeGaugeWidget::limitMinChanged, this, [this](double value) {
+        if (m_limitMinSpin) {
+            m_limitMinSpin->setValue(value);
+        }
+    });
+    connect(m_rangeGauge, &RangeGaugeWidget::limitMaxChanged, this, [this](double value) {
+        if (m_limitMaxSpin) {
+            m_limitMaxSpin->setValue(value);
+        }
+    });
 
     m_rangeWarningLabel = new QLabel("", this);
     m_rangeWarningLabel->setStyleSheet("color: #FF9800; font-weight: bold; font-size: 12px; padding-left: 44px;");
@@ -478,15 +717,15 @@ void RangeLimitPage::setupUi()
 
     int row = 0;
 
-    // Row 0: 제로셋 / 초기 위치
-    m_zeroSetBtn = new QPushButton("제로셋", this);
+    // Row 0: zero setting / 초기 위치
+    m_zeroSetBtn = new QPushButton("zero setting", this);
     m_zeroSetBtn->setStyleSheet(
         "QPushButton { background: #7B1FA2; color: white; font-weight: bold; "
         "  padding: 8px 16px; border-radius: 4px; font-size: 12px; border: none; }"
         "QPushButton:hover { background: #9C27B0; }"
     );
     m_zeroSetBtn->setMinimumHeight(35);
-    rangeGrid->addWidget(makeLabel("제로셋:"), row, 0);
+    rangeGrid->addWidget(makeLabel("zero setting:"), row, 0);
     rangeGrid->addWidget(m_zeroSetBtn, row, 1);
     rangeGrid->addWidget(makeLabel("초기위치:"), row, 2);
     rangeGrid->addWidget(createSpinWithTwoButtons(m_initialPosSpin, m_moveInitPosBtn, m_saveInitPosBtn), row, 3);
@@ -522,6 +761,18 @@ void RangeLimitPage::setupUi()
     connect(m_saveInitPosBtn, &QPushButton::clicked, this, &RangeLimitPage::onSaveInitialPosition);
     connect(m_saveLimitMinBtn, &QPushButton::clicked, this, &RangeLimitPage::onSaveLimitMin);
     connect(m_saveLimitMaxBtn, &QPushButton::clicked, this, &RangeLimitPage::onSaveLimitMax);
+    
+    // 스핀박스 값 변경 시 게이지 업데이트
+    connect(m_limitMinSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+        if (m_rangeGauge) {
+            m_rangeGauge->setLimitMin(value);
+        }
+    });
+    connect(m_limitMaxSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+        if (m_rangeGauge) {
+            m_rangeGauge->setLimitMax(value);
+        }
+    });
 
     rightLayout->addWidget(rangeGroup);
 
@@ -611,9 +862,13 @@ void RangeLimitPage::onAxisSelected(int row, int col)
         m_motorStates[m_selectedAxis] = state;
     }
 
-    // 축 변경 시 토크 그래프 초기화
+    // 축 변경 시 토크 그래프 초기화 및 경고 플래그 리셋
     m_torqueGraph->clear();
     m_mockTorquePhase = 0.0;
+    m_limitWarningAcknowledged = false;
+    m_torqueWarningAcknowledged = false;
+    m_isLimitExceeded = false;
+    m_isTorqueExceeded = false;
     
     updatePositionDisplay(m_selectedAxis);
     
@@ -637,49 +892,26 @@ void RangeLimitPage::updatePositionDisplay(int axisNumber)
     m_currentPosLabel->setText(QString::number(state.currentPosition, 'f', 3) + " deg");
     m_currentTorqueLabel->setText(QString::number(state.currentTorque, 'f', 3) + " Nm");
 
-    // 레인지 바 업데이트
+    // 레인지 게이지 업데이트
     double min = m_limitMinSpin->value();
     double max = m_limitMaxSpin->value();
-    if (max > min) {
-        double ratio = (state.currentPosition - min) / (max - min) * 100.0;
-        m_rangeBar->setValue(qBound(0, static_cast<int>(ratio), 100));
+    double initialPos = m_initialPosSpin->value();
+    
+    m_rangeGauge->setRange(min, max);
+    m_rangeGauge->setCurrentPosition(state.currentPosition);
+    m_rangeGauge->setInitialPosition(initialPos);
+    m_rangeGauge->setLimitMin(min);
+    m_rangeGauge->setLimitMax(max);
 
-        // 리미트 접근 경고
-        double margin = (max - min) * 0.1;
-        if (state.currentPosition <= min + margin) {
-            m_rangeWarningLabel->setText("경고: 하한 리미트 접근 중!");
-            m_rangeBar->setStyleSheet(
-                "QProgressBar { background: #333; border: 1px solid #555; border-radius: 3px; }"
-                "QProgressBar::chunk { background: #FF9800; border-radius: 2px; }"
-            );
-        } else if (state.currentPosition >= max - margin) {
-            m_rangeWarningLabel->setText("경고: 상한 리미트 접근 중!");
-            m_rangeBar->setStyleSheet(
-                "QProgressBar { background: #333; border: 1px solid #555; border-radius: 3px; }"
-                "QProgressBar::chunk { background: #FF9800; border-radius: 2px; }"
-            );
-        } else {
-            m_rangeWarningLabel->setText("");
-            m_rangeBar->setStyleSheet(
-                "QProgressBar { background: #333; border: 1px solid #555; border-radius: 3px; }"
-                "QProgressBar::chunk { background: #4CAF50; border-radius: 2px; }"
-            );
-        }
-    } else {
-        m_rangeBar->setValue(50);
-        m_rangeWarningLabel->setText("");
-        m_rangeBar->setStyleSheet(
-            "QProgressBar { background: #333; border: 1px solid #555; border-radius: 3px; }"
-            "QProgressBar::chunk { background: #4CAF50; border-radius: 2px; }"
-        );
-    }
+    // 리미트 및 토크 체크
+    checkLimitAndTorque(axisNumber);
 }
 
 void RangeLimitPage::onZeroSet()
 {
     if (!m_engine || m_selectedAxis < 0) return;
     
-    // 엔진에 제로셋 명령 전송 (현재 위치를 0으로 설정)
+    // 엔진에 zero setting 명령 전송 (현재 위치를 0으로 설정)
     m_engine->zeroSet(m_selectedAxis);
     
     // UI에서 즉시 현재 위치를 0으로 표시
@@ -1038,23 +1270,49 @@ void RangeLimitPage::onJogSimulationTimer()
     state.currentVelocity = velocity;
     state.isMoving = true;
     
-    // 리미트 체크
-    double minLimit = m_limitMinSpin->value();
-    double maxLimit = m_limitMaxSpin->value();
+    // 리미트 및 토크 체크 (경고 확인되지 않은 경우에만 정지)
+    if (!m_limitWarningAcknowledged || !m_torqueWarningAcknowledged) {
+        checkLimitAndTorque(m_selectedAxis);
+        
+        // 경고가 발생했고 확인되지 않았으면 정지
+        if ((m_isLimitExceeded && !m_limitWarningAcknowledged) || 
+            (m_isTorqueExceeded && !m_torqueWarningAcknowledged)) {
+            // 위치를 리미트 내로 제한
+            double minLimit = m_limitMinSpin->value();
+            double maxLimit = m_limitMaxSpin->value();
+            if (maxLimit > minLimit) {
+                state.currentPosition = qBound(minLimit, state.currentPosition, maxLimit);
+            }
+            state.currentVelocity = 0.0;
+            state.isMoving = false;
+            m_currentJogDirection = JogDirection::None;
+            m_jogSimulationTimer->stop();
+            m_lastJogUpdateTime = currentTime;
+            updatePositionDisplay(m_selectedAxis);
+            return;
+        }
+    }
     
-    if (maxLimit > minLimit) {
-        if (state.currentPosition <= minLimit && m_currentJogDirection == JogDirection::CCW) {
-            state.currentPosition = minLimit;
-            state.currentVelocity = 0.0;
-            state.isMoving = false;
-            m_currentJogDirection = JogDirection::None;
-            m_jogSimulationTimer->stop();
-        } else if (state.currentPosition >= maxLimit && m_currentJogDirection == JogDirection::CW) {
-            state.currentPosition = maxLimit;
-            state.currentVelocity = 0.0;
-            state.isMoving = false;
-            m_currentJogDirection = JogDirection::None;
-            m_jogSimulationTimer->stop();
+    // 기존 리미트 체크 (경고 확인 전에만 리미트 체크 수행)
+    // 경고 확인 후에는 리미트를 넘어서도 계속 동작 가능
+    if (!m_limitWarningAcknowledged) {
+        double minLimit = m_limitMinSpin->value();
+        double maxLimit = m_limitMaxSpin->value();
+        
+        if (maxLimit > minLimit) {
+            if (state.currentPosition <= minLimit && m_currentJogDirection == JogDirection::CCW) {
+                state.currentPosition = minLimit;
+                state.currentVelocity = 0.0;
+                state.isMoving = false;
+                m_currentJogDirection = JogDirection::None;
+                m_jogSimulationTimer->stop();
+            } else if (state.currentPosition >= maxLimit && m_currentJogDirection == JogDirection::CW) {
+                state.currentPosition = maxLimit;
+                state.currentVelocity = 0.0;
+                state.isMoving = false;
+                m_currentJogDirection = JogDirection::None;
+                m_jogSimulationTimer->stop();
+            }
         }
     }
     
@@ -1098,5 +1356,150 @@ void RangeLimitPage::onMockTorqueTimer()
     if (m_selectedAxis >= 0 && m_motorStates.contains(m_selectedAxis)) {
         m_motorStates[m_selectedAxis].currentTorque = totalTorque;
         m_currentTorqueLabel->setText(QString::number(totalTorque, 'f', 3) + " Nm");
+        
+        // 토크 체크
+        checkLimitAndTorque(m_selectedAxis);
+    }
+}
+
+void RangeLimitPage::checkLimitAndTorque(int axisNumber)
+{
+    if (!m_motorStates.contains(axisNumber)) return;
+    
+    const auto &state = m_motorStates[axisNumber];
+    double minLimit = m_limitMinSpin->value();
+    double maxLimit = m_limitMaxSpin->value();
+    
+    bool wasLimitExceeded = m_isLimitExceeded;
+    bool wasTorqueExceeded = m_isTorqueExceeded;
+    
+    // 리미트 체크
+    m_isLimitExceeded = false;
+    if (maxLimit > minLimit) {
+        if (state.currentPosition < minLimit || state.currentPosition > maxLimit) {
+            m_isLimitExceeded = true;
+        }
+    }
+    
+    // 토크 기준 체크 (AxisConfig에서 허용 토크 퍼센트 가져오기)
+    m_isTorqueExceeded = false;
+    double allowedTorquePercent = 100.0;
+    if (m_model) {
+        for (int i = 0; i < m_model->count(); ++i) {
+            const auto &axis = m_model->getAxis(i);
+            if (axis.axisNumber == axisNumber) {
+                allowedTorquePercent = axis.allowedTorquePercent;
+                break;
+            }
+        }
+    }
+    
+    // 토크 기준값 계산 (허용 토크 퍼센트 기준, 예: 100% = 5.0 Nm 기준)
+    // 실제 토크 기준값은 모터 사양에 따라 다를 수 있으므로, 
+    // 여기서는 허용 퍼센트를 기준으로 절대값을 계산
+    // 예: 100% = 5.0 Nm, 50% = 2.5 Nm
+    double maxTorqueLimit = 5.0 * (allowedTorquePercent / 100.0);
+    double absTorque = qAbs(state.currentTorque);
+    if (absTorque > maxTorqueLimit) {
+        m_isTorqueExceeded = true;
+    }
+    
+    // 경고 메시지 업데이트 및 정지
+    QString warningText = "";
+    // 리미트 초과가 처음 감지되었을 때만 팝업 표시 (!wasLimitExceeded 조건 추가)
+    if (!wasLimitExceeded && m_isLimitExceeded && !m_limitWarningAcknowledged) {
+        if (state.currentPosition < minLimit) {
+            warningText = "경고: 하한 리미트 초과! 동작이 정지되었습니다.";
+        } else if (state.currentPosition > maxLimit) {
+            warningText = "경고: 상한 리미트 초과! 동작이 정지되었습니다.";
+        }
+        stopAllMotion(axisNumber);
+        
+        // 경고 다이얼로그 표시
+        QMessageBox msgBox(this);
+        msgBox.setWindowTitle("리미트 초과 경고");
+        msgBox.setText(warningText);
+        msgBox.setInformativeText("경고를 확인하시면 다시 동작할 수 있습니다.");
+        msgBox.setIcon(QMessageBox::Warning);
+        msgBox.setStandardButtons(QMessageBox::Ok);
+        msgBox.setStyleSheet(
+            "QMessageBox { background: #2b2b2b; color: #eee; }"
+            "QMessageBox QPushButton { background: #1565C0; color: white; padding: 8px 20px; border-radius: 4px; }"
+            "QMessageBox QPushButton:hover { background: #1976D2; }"
+        );
+        msgBox.exec();
+        m_limitWarningAcknowledged = true;
+        
+    } else if (!wasTorqueExceeded && m_isTorqueExceeded && !m_torqueWarningAcknowledged) {
+        warningText = QString("경고: 토크 기준 초과! (%1%% 초과, 현재: %2 Nm) 동작이 정지되었습니다.")
+                      .arg(allowedTorquePercent, 0, 'f', 1)
+                      .arg(absTorque, 0, 'f', 3);
+        stopAllMotion(axisNumber);
+        
+        // 경고 다이얼로그 표시
+        QMessageBox msgBox(this);
+        msgBox.setWindowTitle("토크 초과 경고");
+        msgBox.setText(warningText);
+        msgBox.setInformativeText("경고를 확인하시면 다시 동작할 수 있습니다.");
+        msgBox.setIcon(QMessageBox::Warning);
+        msgBox.setStandardButtons(QMessageBox::Ok);
+        msgBox.setStyleSheet(
+            "QMessageBox { background: #2b2b2b; color: #eee; }"
+            "QMessageBox QPushButton { background: #1565C0; color: white; padding: 8px 20px; border-radius: 4px; }"
+            "QMessageBox QPushButton:hover { background: #1976D2; }"
+        );
+        msgBox.exec();
+        m_torqueWarningAcknowledged = true;
+        
+    } else if (wasLimitExceeded && !m_isLimitExceeded) {
+        // 리미트 범위로 돌아옴 - 경고 플래그 리셋
+        m_limitWarningAcknowledged = false;
+        warningText = "";
+    } else if (wasTorqueExceeded && !m_isTorqueExceeded) {
+        // 토크 범위로 돌아옴 - 경고 플래그 리셋
+        m_torqueWarningAcknowledged = false;
+        warningText = "";
+    } else if (m_isLimitExceeded && m_limitWarningAcknowledged) {
+        // 경고 확인 후에도 리미트 초과 상태 유지
+        if (state.currentPosition < minLimit) {
+            warningText = "리미트 초과 (경고 확인됨)";
+        } else if (state.currentPosition > maxLimit) {
+            warningText = "리미트 초과 (경고 확인됨)";
+        }
+    } else if (m_isTorqueExceeded && m_torqueWarningAcknowledged) {
+        // 경고 확인 후에도 토크 초과 상태 유지
+        warningText = QString("토크 초과 (경고 확인됨, %1 Nm)")
+                      .arg(absTorque, 0, 'f', 3);
+    }
+    
+    m_rangeWarningLabel->setText(warningText);
+    if (!warningText.isEmpty()) {
+        if (m_isLimitExceeded || m_isTorqueExceeded) {
+            m_rangeWarningLabel->setStyleSheet("color: #FF4444; font-weight: bold; font-size: 12px; padding-left: 44px;");
+        } else {
+            m_rangeWarningLabel->setStyleSheet("color: #FF9800; font-weight: bold; font-size: 12px; padding-left: 44px;");
+        }
+    } else {
+        m_rangeWarningLabel->setStyleSheet("color: #FF9800; font-weight: bold; font-size: 12px; padding-left: 44px;");
+    }
+}
+
+void RangeLimitPage::stopAllMotion(int axisNumber)
+{
+    if (!m_engine || axisNumber < 0) return;
+    
+    // 엔진에 정지 명령 전송
+    m_engine->jogStop(axisNumber);
+    m_engine->stop(axisNumber);
+    
+    // 시뮬레이션 정지
+    if (m_selectedAxis == axisNumber) {
+        m_currentJogDirection = JogDirection::None;
+        m_jogSimulationTimer->stop();
+        
+        if (m_motorStates.contains(axisNumber)) {
+            m_motorStates[axisNumber].currentVelocity = 0.0;
+            m_motorStates[axisNumber].isMoving = false;
+        }
     }
 }

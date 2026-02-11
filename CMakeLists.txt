@@ -60,6 +60,34 @@ set(PAGE_SOURCES
     ui/pages/OperationSettingsPage.cpp
 )
 
+# MVP Pattern - Models
+set(MVP_MODEL_SOURCES
+    mvp/models/MotionBuilderModel.h
+    mvp/models/MotionBuilderModel.cpp
+)
+
+# MVP Pattern - Presenters
+set(MVP_PRESENTER_SOURCES
+    mvp/presenters/MotionBuilderPresenter.h
+    mvp/presenters/MotionBuilderPresenter.cpp
+)
+
+# MVP Pattern - Views
+set(MVP_VIEW_SOURCES
+    mvp/views/IMotionBuilderView.h
+    mvp/views/TimelineWidget.h
+    mvp/views/TimelineWidget.cpp
+    mvp/views/MotionBuilderPageMVP.h
+    mvp/views/MotionBuilderPageMVP.cpp
+)
+
+# Combine all MVP sources
+set(MVP_SOURCES
+    ${MVP_MODEL_SOURCES}
+    ${MVP_PRESENTER_SOURCES}
+    ${MVP_VIEW_SOURCES}
+)
+
 # Main application
 set(PROJECT_SOURCES
     main.cpp
@@ -75,6 +103,7 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         ${ENGINE_SOURCES}
         ${COMMON_UI_SOURCES}
         ${PAGE_SOURCES}
+        ${MVP_SOURCES}
     )
 else()
     if(ANDROID)
@@ -84,6 +113,7 @@ else()
             ${ENGINE_SOURCES}
             ${COMMON_UI_SOURCES}
             ${PAGE_SOURCES}
+            ${MVP_SOURCES}
         )
     else()
         add_executable(PRISM_MCS_V1
@@ -92,6 +122,7 @@ else()
             ${ENGINE_SOURCES}
             ${COMMON_UI_SOURCES}
             ${PAGE_SOURCES}
+            ${MVP_SOURCES}
         )
     endif()
 endif()

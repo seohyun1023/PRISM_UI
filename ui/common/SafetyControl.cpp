@@ -68,9 +68,26 @@ void SafetyControlWidget::setupUi()
     );
     connect(m_disableButton, &QPushButton::clicked, this, &SafetyControlWidget::disableAllMotorsClicked);
 
+    // HOME 버튼 (초기 위치로 이동)
+    m_homeButton = new QPushButton("HOME", this);
+    m_homeButton->setFixedSize(80, 36);
+    m_homeButton->setStyleSheet(
+        "QPushButton {"
+        "  background-color: #4CAF50;"
+        "  color: white;"
+        "  font-weight: bold;"
+        "  border: 1px solid #388E3C;"
+        "  border-radius: 4px;"
+        "}"
+        "QPushButton:hover { background-color: #66BB6A; }"
+        "QPushButton:pressed { background-color: #388E3C; }"
+    );
+    connect(m_homeButton, &QPushButton::clicked, this, &SafetyControlWidget::homeClicked);
+
     layout->addWidget(m_estopButton, 0, Qt::AlignCenter);
     layout->addWidget(m_stopButton, 0, Qt::AlignCenter);
     layout->addWidget(m_disableButton, 0, Qt::AlignCenter);
+    layout->addWidget(m_homeButton, 0, Qt::AlignCenter);
     layout->addStretch();
 
     setFixedWidth(96);
@@ -83,6 +100,7 @@ void SafetyControlWidget::setLocked(bool locked)
     // E-Stop은 항상 활성화, 나머지는 잠금 상태에 따라
     m_stopButton->setEnabled(!locked);
     m_disableButton->setEnabled(!locked);
+    m_homeButton->setEnabled(!locked);
 }
 
 bool SafetyControlWidget::isLocked() const
