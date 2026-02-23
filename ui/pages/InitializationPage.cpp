@@ -1,10 +1,13 @@
 #include "InitializationPage.h"
 #include "../../engine/Protocol.h"
+#include "../../core/InitOptions.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QTableWidgetItem>
 #include <QJsonArray>
+#include <QSpinBox>
+#include <QFormLayout>
 
 InitializationPage::InitializationPage(EngineClient *engine, QWidget *parent)
     : QWidget(parent)
@@ -97,6 +100,61 @@ void InitializationPage::setupUi()
     cmdLayout->addWidget(m_limitSearchBtn);
     leftLayout->addWidget(cmdGroup);
 
+    // 초기화 옵션 그룹
+    m_optionsGroup = new QGroupBox("초기화 옵션", this);
+    m_optionsGroup->setStyleSheet(cmdGroup->styleSheet());
+    auto *optionsLayout = new QVBoxLayout(m_optionsGroup);
+    
+    m_parallelInitCheck = new QCheckBox("모든 축 동시 초기화", this);
+    m_parallelInitCheck->setStyleSheet("QCheckBox { color: #ccc; }");
+    optionsLayout->addWidget(m_parallelInitCheck);
+    
+    m_autoRetryCheck = new QCheckBox("실패 시 자동 재시도", this);
+    m_autoRetryCheck->setChecked(true);
+    m_autoRetryCheck->setStyleSheet("QCheckBox { color: #ccc; }");
+    optionsLayout->addWidget(m_autoRetryCheck);
+    
+    m_skipOnErrorCheck = new QCheckBox("에러 발생 축 건너뛰기", this);
+    m_skipOnErrorCheck->setStyleSheet("QCheckBox { color: #ccc; }");
+    optionsLayout->addWidget(m_skipOnErrorCheck);
+    
+    m_skipInitializedCheck = new QCheckBox("이미 초기화된 축 건너뛰기", this);
+    m_skipInitializedCheck->setStyleSheet("QCheckBox { color: #ccc; }");
+    optionsLayout->addWidget(m_skipInitializedCheck);
+    
+    m_detailedLogCheck = new QCheckBox("상세 로그 표시", this);
+    m_detailedLogCheck->setChecked(true);
+    m_detailedLogCheck->setStyleSheet("QCheckBox { color: #ccc; }");
+    optionsLayout->addWidget(m_detailedLogCheck);
+    
+    m_parallelBrakeCheck = new QCheckBox("브레이크 동시 해제", this);
+    m_parallelBrakeCheck->setStyleSheet("QCheckBox { color: #ccc; }");
+    optionsLayout->addWidget(m_parallelBrakeCheck);
+    
+    auto *retryLayout = new QHBoxLayout();
+    retryLayout->addWidget(new QLabel("최대 재시도:", this));
+    m_maxRetrySpin = new QSpinBox(this);
+    m_maxRetrySpin->setRange(1, 10);
+    m_maxRetrySpin->setValue(3);
+    m_maxRetrySpin->setStyleSheet("QSpinBox { background: #333; color: #ccc; border: 1px solid #555; padding: 4px; }");
+    retryLayout->addWidget(m_maxRetrySpin);
+    retryLayout->addWidget(new QLabel("회", this));
+    retryLayout->addStretch();
+    optionsLayout->addLayout(retryLayout);
+    
+    auto *delayLayout = new QHBoxLayout();
+    delayLayout->addWidget(new QLabel("재시도 지연:", this));
+    m_retryDelaySpin = new QSpinBox(this);
+    m_retryDelaySpin->setRange(100, 10000);
+    m_retryDelaySpin->setValue(1000);
+    m_retryDelaySpin->setSuffix(" ms");
+    m_retryDelaySpin->setStyleSheet("QSpinBox { background: #333; color: #ccc; border: 1px solid #555; padding: 4px; }");
+    delayLayout->addWidget(m_retryDelaySpin);
+    delayLayout->addStretch();
+    optionsLayout->addLayout(delayLayout);
+    
+    leftLayout->addWidget(m_optionsGroup);
+
     // 우측: 진행 상태
     auto *rightPanel = new QWidget(this);
     auto *rightLayout = new QVBoxLayout(rightPanel);
@@ -165,6 +223,7 @@ void InitializationPage::refreshAxisList()
         AxisInitState state;
         state.axisNumber = axis.axisNumber;
         state.axisName = axis.axisName;
+        state.totalSteps = 7;  // 7단계 프로세스
         m_initStates[axis.axisNumber] = state;
     }
     updateProgressDisplay();
@@ -175,7 +234,17 @@ void InitializationPage::setInitProgress(int axisNumber, int step, double progre
     if (m_initStates.contains(axisNumber)) {
         m_initStates[axisNumber].currentStep = step;
         m_initStates[axisNumber].progress = progress;
-        m_logTextEdit->append(QString("[축 %1] 단계 %2 - %3%").arg(axisNumber).arg(step).arg(progress, 0, 'f', 1));
+        
+        // 단계 이름 설정
+        InitStep initStep = static_cast<InitStep>(step);
+        m_initStates[axisNumber].currentStepName = InitOptions::initStepToString(initStep);
+        
+        if (m_currentOptions.showDetailedLog) {
+            m_logTextEdit->append(QString("[축 %1] %2 - %3%")
+                                  .arg(axisNumber)
+                                  .arg(m_initStates[axisNumber].currentStepName)
+                                  .arg(progress, 0, 'f', 1));
+        }
     }
     updateProgressDisplay();
 }
@@ -227,7 +296,15 @@ void InitializationPage::updateProgressDisplay()
         m_statusTable->insertRow(row);
 
         m_statusTable->setItem(row, 0, new QTableWidgetItem(QString("[%1] %2").arg(state.axisNumber).arg(state.axisName)));
-        m_statusTable->setItem(row, 1, new QTableWidgetItem(QString("%1/%2").arg(state.currentStep).arg(state.totalSteps)));
+        
+        // 단계 표시: 단계 번호 또는 단계 이름
+        QString stepText;
+        if (!state.currentStepName.isEmpty()) {
+            stepText = QString("%1 (%2/%3)").arg(state.currentStepName).arg(state.currentStep).arg(state.totalSteps);
+        } else {
+            stepText = QString("%1/%2").arg(state.currentStep).arg(state.totalSteps);
+        }
+        m_statusTable->setItem(row, 1, new QTableWidgetItem(stepText));
         m_statusTable->setItem(row, 2, new QTableWidgetItem(QString("%1%").arg(state.progress, 0, 'f', 1)));
 
         QString statusText;
@@ -269,7 +346,10 @@ void InitializationPage::updateProgressDisplay()
 
 void InitializationPage::onInitAll()
 {
-    if (!m_engine || !m_model) return;
+    if (!m_engine || !m_model) {
+        m_logTextEdit->append("<span style='color:#F44336'>오류: 엔진 또는 모델이 설정되지 않았습니다.</span>");
+        return;
+    }
 
     // 시퀀스 순서대로 초기화
     QJsonArray sequence;
@@ -277,8 +357,15 @@ void InitializationPage::onInitAll()
         QString text = m_sequenceList->item(i)->text();
         int start = text.indexOf('[') + 1;
         int end = text.indexOf(']');
-        int axisNum = text.mid(start, end - start).toInt();
-        sequence.append(axisNum);
+        if (start > 0 && end > start) {
+            int axisNum = text.mid(start, end - start).toInt();
+            sequence.append(axisNum);
+        }
+    }
+
+    if (sequence.isEmpty()) {
+        m_logTextEdit->append("<span style='color:#F44336'>오류: 초기화할 축이 없습니다. 축 정보를 먼저 입력하세요.</span>");
+        return;
     }
 
     // 상태 초기화
@@ -292,7 +379,25 @@ void InitializationPage::onInitAll()
     m_logTextEdit->clear();
     m_logTextEdit->append("<b>전체 초기화 시작...</b>");
 
-    m_engine->initializeAll(sequence);
+    // 초기화 옵션 가져오기
+    InitOptions options = getInitOptions();
+    m_currentOptions = options;
+    
+    // 센서 정보를 옵션에 포함 (시뮬레이션용)
+    // 실제로는 Engine이 AxisConfig를 알고 있어야 함
+    for (const auto &val : sequence) {
+        int axisNum = val.toInt();
+        // 모델에서 축 정보 가져오기
+        for (int i = 0; i < m_model->count(); ++i) {
+            const auto &axis = m_model->getAxis(i);
+            if (axis.axisNumber == axisNum) {
+                // 센서 정보는 별도로 전달 필요 (현재 구조에서는 제한적)
+                break;
+            }
+        }
+    }
+    
+    m_engine->initializeAll(sequence, options);
     updateProgressDisplay();
 }
 
@@ -314,7 +419,12 @@ void InitializationPage::onInitSelected()
     }
 
     m_logTextEdit->append(QString("<b>축 %1 초기화 시작...</b>").arg(axisNum));
-    m_engine->initializeAxis(axisNum);
+    
+    // 초기화 옵션 가져오기
+    InitOptions options = getInitOptions();
+    m_currentOptions = options;
+    
+    m_engine->initializeAxis(axisNum, options);
     updateProgressDisplay();
 }
 
@@ -369,4 +479,44 @@ void InitializationPage::onMoveDown()
         m_sequenceList->insertItem(row + 1, item);
         m_sequenceList->setCurrentRow(row + 1);
     }
+}
+
+InitOptions InitializationPage::getInitOptions() const
+{
+    InitOptions options;
+    
+    // UI에서 옵션 읽기
+    if (m_parallelInitCheck) {
+        options.mode = m_parallelInitCheck->isChecked() ? InitMode::Parallel : InitMode::Sequential;
+    }
+    
+    if (m_autoRetryCheck) {
+        options.enableRetry = m_autoRetryCheck->isChecked();
+    }
+    
+    if (m_skipOnErrorCheck) {
+        options.skipOnError = m_skipOnErrorCheck->isChecked();
+    }
+    
+    if (m_skipInitializedCheck) {
+        options.skipIfAlreadyInitialized = m_skipInitializedCheck->isChecked();
+    }
+    
+    if (m_detailedLogCheck) {
+        options.showDetailedLog = m_detailedLogCheck->isChecked();
+    }
+    
+    if (m_parallelBrakeCheck) {
+        options.parallelBrakeRelease = m_parallelBrakeCheck->isChecked();
+    }
+    
+    if (m_maxRetrySpin) {
+        options.maxRetryCount = m_maxRetrySpin->value();
+    }
+    
+    if (m_retryDelaySpin) {
+        options.retryDelayMs = m_retryDelaySpin->value();
+    }
+    
+    return options;
 }

@@ -10,6 +10,7 @@
 #include "../core/MotorState.h"
 #include "../core/ErrorInfo.h"
 #include "../core/AxisConfig.h"
+#include "../core/InitOptions.h"
 
 // 엔진 연결 상태
 enum class ConnectionState {
@@ -56,7 +57,9 @@ public:
     void stop(int axisNumber);
     void emergencyStop();
     void initializeAll(const QJsonArray &sequence);
+    void initializeAll(const QJsonArray &sequence, const InitOptions &options);
     void initializeAxis(int axisNumber);
+    void initializeAxis(int axisNumber, const InitOptions &options);
     void homeReturn(int axisNumber);
     void zeroSet(int axisNumber);
     void setRange(int axisNumber, double limitMin, double limitMax);
@@ -74,6 +77,9 @@ public:
     // 모터 상태 접근
     MotorState getMotorState(int axisNumber) const;
     QMap<int, MotorState> allMotorStates() const;
+    
+    // 축 설정 모델 설정 (초기화 시 센서 정보 확인용)
+    void setAxisConfigModel(AxisConfigModel *model);
 
 signals:
     void connectionStateChanged(ConnectionState state);
@@ -101,6 +107,23 @@ private:
     void setSystemState(SystemState state);
     void generateDummyMotorStates();  // UI 미리보기용 더미 데이터 생성
 
+    // ============================================
+    // UI 개발 모드: 가상 데이터 시뮬레이션
+    // 추후 실제 장치 연결 시 이 섹션 전체를 삭제하세요
+    // ============================================
+    void simulateInitAll(const QJsonArray &sequence);
+    void simulateInitAll(const QJsonArray &sequence, const InitOptions &options);
+    void simulateInitAxis(int axisNumber);
+    void simulateInitAxis(int axisNumber, const InitOptions &options);
+    void simulateInitStep(int axisNumber, InitStep step, double progress);
+    QTimer *m_simInitTimer;  // 초기화 시뮬레이션 타이머
+    QJsonArray m_simInitSequence;  // 시뮬레이션할 초기화 시퀀스
+    QMap<int, InitStep> m_simInitCurrentStep;  // 각 축의 현재 단계
+    QMap<int, double> m_simInitProgress;  // 각 축의 현재 진행률
+    QMap<int, InitOptions> m_simInitOptions;  // 각 축의 초기화 옵션
+    QMap<int, bool> m_simInitSensorEnabled;  // 각 축의 센서 사용 여부
+    // ============================================
+
     QLocalSocket *m_socket;
     QTimer *m_pollTimer;
     QTimer *m_reconnectTimer;
@@ -110,6 +133,7 @@ private:
     SystemState m_systemState = SystemState::Idle;
     QMap<int, MotorState> m_motorStates;
     QString m_serverName;
+    AxisConfigModel *m_axisConfigModel = nullptr;  // 축 설정 모델 (초기화 시 센서 정보 확인용)
 };
 
 #endif // ENGINECLIENT_H

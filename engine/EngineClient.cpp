@@ -1,11 +1,18 @@
 #include "EngineClient.h"
 #include <QJsonDocument>
+#include "../core/InitOptions.h"
 
 EngineClient::EngineClient(QObject *parent)
     : QObject(parent)
     , m_socket(new QLocalSocket(this))
     , m_pollTimer(new QTimer(this))
     , m_reconnectTimer(new QTimer(this))
+    // ============================================
+    // UI 개발 모드: 가상 데이터 시뮬레이션용 타이머
+    // 추후 실제 장치 연결 시 이 줄을 삭제하세요
+    // ============================================
+    , m_simInitTimer(new QTimer(this))
+    // ============================================
 {
     connect(m_socket, &QLocalSocket::connected, this, &EngineClient::onConnected);
     connect(m_socket, &QLocalSocket::disconnected, this, &EngineClient::onDisconnected);
@@ -23,6 +30,104 @@ EngineClient::EngineClient(QObject *parent)
         }
     });
     m_reconnectTimer->setInterval(3000);
+
+    // ============================================
+    // UI 개발 모드: 초기화 시뮬레이션 타이머 연결
+    // 추후 실제 장치 연결 시 이 블록을 삭제하세요
+    // ============================================
+    connect(m_simInitTimer, &QTimer::timeout, this, [this]() {
+        // 각 축의 초기화 진행 상황 업데이트 (7단계 프로세스)
+        bool allCompleted = true;
+        
+        for (auto it = m_simInitSequence.begin(); it != m_simInitSequence.end(); ++it) {
+            int axisNum = it->toInt();
+            
+            if (!m_simInitCurrentStep.contains(axisNum)) {
+                m_simInitCurrentStep[axisNum] = InitStep::CommunicationCheck;
+                m_simInitProgress[axisNum] = 0.0;
+            }
+            
+            InitStep &currentStep = m_simInitCurrentStep[axisNum];
+            double &progress = m_simInitProgress[axisNum];
+            bool sensorEnabled = m_simInitSensorEnabled.value(axisNum, false);
+            
+            // 이미 완료된 축은 건너뛰기
+            if (currentStep == InitStep::Ready) {
+                continue;
+            }
+            
+            allCompleted = false;
+            
+            // 진행률 증가 (각 단계당 약 1.4초, 총 7단계)
+            progress += 1.19; // 100% / 84 업데이트 (약 1.4초/단계)
+            
+            // 센서 사용 여부에 따라 단계 건너뛰기
+            int stepProgress = static_cast<int>(progress);
+            int currentStepNum = static_cast<int>(currentStep);
+            
+            // 단계별 진행
+            if (currentStep == InitStep::CommunicationCheck) {
+                if (progress >= 14.3) { // 약 1.4초
+                    currentStep = InitStep::MotorResponseCheck;
+                    progress = 14.3;
+                    emit initProgressUpdated(axisNum, currentStepNum, progress);
+                }
+            } else if (currentStep == InitStep::MotorResponseCheck) {
+                if (progress >= 28.6) {
+                    currentStep = InitStep::BrakeRelease;
+                    progress = 28.6;
+                    emit initProgressUpdated(axisNum, currentStepNum, progress);
+                }
+            } else if (currentStep == InitStep::BrakeRelease) {
+                if (progress >= 42.9) {
+                    if (sensorEnabled) {
+                        currentStep = InitStep::SensorCheck;
+                    } else {
+                        // 센서 미사용 시 센서확인과 원점이동 건너뛰기
+                        currentStep = InitStep::MoveToInitial;
+                        progress = 57.2; // 센서 단계 건너뛰기
+                    }
+                    emit initProgressUpdated(axisNum, currentStepNum, progress);
+                }
+            } else if (currentStep == InitStep::SensorCheck) {
+                if (progress >= 57.2) {
+                    currentStep = InitStep::Homing;
+                    progress = 57.2;
+                    emit initProgressUpdated(axisNum, currentStepNum, progress);
+                }
+            } else if (currentStep == InitStep::Homing) {
+                if (progress >= 71.5) {
+                    currentStep = InitStep::MoveToInitial;
+                    progress = 71.5;
+                    emit initProgressUpdated(axisNum, currentStepNum, progress);
+                }
+            } else if (currentStep == InitStep::MoveToInitial) {
+                if (progress >= 85.8) {
+                    currentStep = InitStep::Ready;
+                    progress = 100.0;
+                    emit initProgressUpdated(axisNum, static_cast<int>(InitStep::Ready), 100.0);
+                    emit initCompleted(axisNum);
+                }
+            }
+            
+            // 진행률 업데이트
+            if (currentStep != InitStep::Ready) {
+                emit initProgressUpdated(axisNum, currentStepNum, progress);
+            }
+        }
+        
+        // 모든 축 초기화 완료 시 타이머 정지
+        if (allCompleted) {
+            m_simInitTimer->stop();
+            m_simInitSequence = QJsonArray();
+            m_simInitCurrentStep.clear();
+            m_simInitProgress.clear();
+            m_simInitOptions.clear();
+            m_simInitSensorEnabled.clear();
+        }
+    });
+    m_simInitTimer->setInterval(33); // 약 30fps로 부드럽게 업데이트
+    // ============================================
 }
 
 EngineClient::~EngineClient()
@@ -123,13 +228,58 @@ void EngineClient::emergencyStop()
 
 void EngineClient::initializeAll(const QJsonArray &sequence)
 {
-    sendMessage(Protocol::createInitAll(sequence));
+    InitOptions defaultOptions;
+    initializeAll(sequence, defaultOptions);
+}
+
+void EngineClient::initializeAll(const QJsonArray &sequence, const InitOptions &options)
+{
+    // ============================================
+    // UI 개발 모드: 가상 초기화 시뮬레이션
+    // 추후 실제 장치 연결 시 이 블록을 삭제하고
+    // 아래 주석 처리된 실제 코드를 활성화하세요
+    // ============================================
+    simulateInitAll(sequence, options);
     setSystemState(SystemState::Initializing);
+    // ============================================
+    
+    // 실제 장치 연결 시 아래 주석을 해제하세요
+    // QJsonObject payload;
+    // payload["sequence"] = sequence;
+    // payload["options"] = options.toJson();
+    // ProtocolMessage msg;
+    // msg.type = MessageType::CMD_INIT_ALL;
+    // msg.requestId = Protocol::generateRequestId();
+    // msg.payload = payload;
+    // sendMessage(msg);
+    // setSystemState(SystemState::Initializing);
 }
 
 void EngineClient::initializeAxis(int axisNumber)
 {
-    sendMessage(Protocol::createInitAxis(axisNumber));
+    InitOptions defaultOptions;
+    initializeAxis(axisNumber, defaultOptions);
+}
+
+void EngineClient::initializeAxis(int axisNumber, const InitOptions &options)
+{
+    // ============================================
+    // UI 개발 모드: 가상 초기화 시뮬레이션
+    // 추후 실제 장치 연결 시 이 블록을 삭제하고
+    // 아래 주석 처리된 실제 코드를 활성화하세요
+    // ============================================
+    simulateInitAxis(axisNumber, options);
+    // ============================================
+    
+    // 실제 장치 연결 시 아래 주석을 해제하세요
+    // QJsonObject payload;
+    // payload["axisNumber"] = axisNumber;
+    // payload["options"] = options.toJson();
+    // ProtocolMessage msg;
+    // msg.type = MessageType::CMD_INIT_AXIS;
+    // msg.requestId = Protocol::generateRequestId();
+    // msg.payload = payload;
+    // sendMessage(msg);
 }
 
 void EngineClient::homeReturn(int axisNumber)
@@ -198,6 +348,11 @@ void EngineClient::setAxisConfig(const QJsonObject &config)
 void EngineClient::setOperationSettings(const QJsonObject &settings)
 {
     sendMessage(Protocol::createSetOperationSettings(settings));
+}
+
+void EngineClient::setAxisConfigModel(AxisConfigModel *model)
+{
+    m_axisConfigModel = model;
 }
 
 MotorState EngineClient::getMotorState(int axisNumber) const
@@ -375,3 +530,75 @@ void EngineClient::generateDummyMotorStates()
         emit motorStateUpdated(i, state);
     }
 }
+
+// ============================================
+// UI 개발 모드: 가상 데이터 시뮬레이션 함수들
+// 추후 실제 장치 연결 시 이 섹션 전체를 삭제하세요
+// ============================================
+void EngineClient::simulateInitAll(const QJsonArray &sequence)
+{
+    InitOptions defaultOptions;
+    simulateInitAll(sequence, defaultOptions);
+}
+
+void EngineClient::simulateInitAll(const QJsonArray &sequence, const InitOptions &options)
+{
+    if (sequence.isEmpty()) return;
+    
+    // 기존 시뮬레이션 정리
+    m_simInitTimer->stop();
+    m_simInitSequence = QJsonArray();
+    m_simInitCurrentStep.clear();
+    m_simInitProgress.clear();
+    m_simInitOptions.clear();
+    m_simInitSensorEnabled.clear();
+    
+    // 새 시퀀스 설정
+    m_simInitSequence = sequence;
+    
+    // 각 축 초기화 상태 설정
+    for (const auto &val : sequence) {
+        int axisNum = val.toInt();
+        m_simInitCurrentStep[axisNum] = InitStep::CommunicationCheck;
+        m_simInitProgress[axisNum] = 0.0;
+        m_simInitOptions[axisNum] = options;
+        
+        // AxisConfig에서 센서 정보 가져오기
+        bool sensorEnabled = false;
+        if (m_axisConfigModel) {
+            for (int i = 0; i < m_axisConfigModel->count(); ++i) {
+                const auto &axis = m_axisConfigModel->getAxis(i);
+                if (axis.axisNumber == axisNum) {
+                    sensorEnabled = axis.sensorEnabled;
+                    break;
+                }
+            }
+        }
+        m_simInitSensorEnabled[axisNum] = sensorEnabled;
+    }
+    
+    // 시뮬레이션 시작
+    m_simInitTimer->start();
+}
+
+void EngineClient::simulateInitAxis(int axisNumber)
+{
+    InitOptions defaultOptions;
+    simulateInitAxis(axisNumber, defaultOptions);
+}
+
+void EngineClient::simulateInitAxis(int axisNumber, const InitOptions &options)
+{
+    // 단일 축 초기화 시뮬레이션
+    QJsonArray singleAxis;
+    singleAxis.append(axisNumber);
+    simulateInitAll(singleAxis, options);
+}
+
+void EngineClient::simulateInitStep(int axisNumber, InitStep step, double progress)
+{
+    // 각 단계별 진행률 업데이트
+    int stepNumber = static_cast<int>(step);
+    emit initProgressUpdated(axisNumber, stepNumber, progress);
+}
+// ============================================

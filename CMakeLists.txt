@@ -24,6 +24,8 @@ set(CORE_SOURCES
     core/MotionData.cpp
     core/SystemStateManager.h
     core/SystemStateManager.cpp
+    core/InitOptions.h
+    core/InitOptions.cpp
 )
 
 # Engine communication
@@ -42,6 +44,8 @@ set(COMMON_UI_SOURCES
     ui/common/SafetyControl.cpp
     ui/common/LogErrorPanel.h
     ui/common/LogErrorPanel.cpp
+    ui/common/AxisStatusPanel.h
+    ui/common/AxisStatusPanel.cpp
 )
 
 # Page UI elements

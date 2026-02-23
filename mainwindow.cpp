@@ -15,6 +15,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_logPanel(nullptr)
     , m_navList(nullptr)
     , m_pageStack(nullptr)
+    , m_axisStatusPanel(nullptr)
     , m_axisConfigPage(nullptr)
     , m_rangeLimitPage(nullptr)
     , m_initPage(nullptr)
@@ -33,6 +34,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_axisConfigPage) m_axisConfigPage->setAxisModel(&m_axisModel);
         if (m_rangeLimitPage) m_rangeLimitPage->setAxisModel(&m_axisModel);
         if (m_initPage) m_initPage->setAxisModel(&m_axisModel);
+        if (m_engine) m_engine->setAxisConfigModel(&m_axisModel);
         if (m_recordingPage) {
             m_recordingPage->setAxisModel(&m_axisModel);
             m_recordingPage->setSessionManager(&m_sessionMgr);
@@ -41,6 +43,7 @@ MainWindow::MainWindow(QWidget *parent)
             m_motionBuilderPage->setAxisModel(&m_axisModel);
             m_motionBuilderPage->setSessionManager(&m_sessionMgr);
         }
+        if (m_axisStatusPanel) m_axisStatusPanel->setAxisModel(&m_axisModel);
 
         // 개발 모드 활성화 (전체 구성 확인용)
         if (m_stateMgr) {
@@ -91,9 +94,15 @@ void MainWindow::setupUi()
     midLayout->setContentsMargins(0, 0, 0, 0);
     midLayout->setSpacing(0);
 
+    // 왼쪽 사이드바 컨테이너 (네비게이션 + 축 상태)
+    auto *leftSidebar = new QWidget(this);
+    leftSidebar->setFixedWidth(180);
+    auto *leftSidebarLayout = new QVBoxLayout(leftSidebar);
+    leftSidebarLayout->setContentsMargins(0, 0, 0, 0);
+    leftSidebarLayout->setSpacing(0);
+
     // 네비게이션 사이드바
     m_navList = new QListWidget(this);
-    m_navList->setFixedWidth(180);
     m_navList->setStyleSheet(
         "QListWidget { background: #252525; border: none; border-right: 1px solid #444; }"
         "QListWidget::item { padding: 12px 8px; color: #ccc; border-bottom: 1px solid #333; font-size: 13px; }"
@@ -110,6 +119,15 @@ void MainWindow::setupUi()
     if (m_navList) {
         connect(m_navList, &QListWidget::currentRowChanged, this, &MainWindow::onPageSelected);
     }
+
+    // 축 상태 표기 패널
+    m_axisStatusPanel = new AxisStatusPanel(this);
+    m_axisStatusPanel->setAxisModel(&m_axisModel);
+    m_axisStatusPanel->setMinimumHeight(300);
+    m_axisStatusPanel->setMaximumHeight(600);
+
+    leftSidebarLayout->addWidget(m_navList, 1);
+    leftSidebarLayout->addWidget(m_axisStatusPanel, 0);
 
     // 페이지 스택
     m_pageStack = new QStackedWidget(this);
@@ -161,7 +179,7 @@ void MainWindow::setupUi()
     // 안전 제어 패널
     m_safetyControl = new SafetyControlWidget(this);
 
-    midLayout->addWidget(m_navList);
+    midLayout->addWidget(leftSidebar);
     midLayout->addWidget(m_pageStack, 1);
     midLayout->addWidget(m_safetyControl);
     mainLayout->addLayout(midLayout, 1);
@@ -288,6 +306,7 @@ void MainWindow::onMotorStateUpdated(int axisNumber, const MotorState &state)
 {
     if (m_rangeLimitPage) m_rangeLimitPage->updateMotorState(axisNumber, state);
     if (m_recordingPage) m_recordingPage->updateMotorState(axisNumber, state);
+    if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
 }
 
 void MainWindow::onErrorReceived(const ErrorInfo &error)
@@ -388,6 +407,8 @@ void MainWindow::onConfigurationChanged()
     if (m_initPage) m_initPage->setAxisModel(&m_axisModel);
     if (m_recordingPage) m_recordingPage->setAxisModel(&m_axisModel);
     if (m_motionBuilderPage) m_motionBuilderPage->setAxisModel(&m_axisModel);
+    if (m_engine) m_engine->setAxisConfigModel(&m_axisModel);
+    if (m_axisStatusPanel) m_axisStatusPanel->setAxisModel(&m_axisModel);
 }
 
 void MainWindow::onRangeConfigured(int axisNumber)

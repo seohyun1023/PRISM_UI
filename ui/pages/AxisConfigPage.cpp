@@ -289,10 +289,26 @@ void AxisConfigPage::setupUi()
     m_axisTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_axisTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_axisTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    
+    // 행 높이 줄이기
+    m_axisTable->verticalHeader()->setDefaultSectionSize(24);
+    m_axisTable->verticalHeader()->setVisible(false);
+    
+    // 헤더 높이 줄이기
+    m_axisTable->horizontalHeader()->setDefaultSectionSize(80);
+    m_axisTable->horizontalHeader()->setMinimumSectionSize(50);
+    m_axisTable->horizontalHeader()->setMaximumHeight(28);
+    
+    // 폰트 크기 줄이기
+    QFont tableFont = m_axisTable->font();
+    tableFont.setPointSize(9);
+    m_axisTable->setFont(tableFont);
+    
     m_axisTable->setStyleSheet(
-        "QTableWidget { background: #252525; color: #ccc; gridline-color: #333; border: 1px solid #444; }"
-        "QTableWidget::item:selected { background: #1565C0; }"
-        "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 4px; }"
+        "QTableWidget { background: #252525; color: #ccc; gridline-color: #333; border: 1px solid #444; font-size: 9pt; }"
+        "QTableWidget::item { padding: 2px 4px; }"
+        "QTableWidget::item:selected { background: #1565C0; color: #fff; }"
+        "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 2px 4px; font-size: 9pt; font-weight: bold; }"
     );
     connect(m_axisTable, &QTableWidget::cellClicked, this, &AxisConfigPage::onAxisSelected);
     mainLayout->addWidget(m_axisTable, 1);  // 전체 공간 차지

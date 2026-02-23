@@ -14,6 +14,7 @@
 #include "ui/common/StatusBar.h"
 #include "ui/common/SafetyControl.h"
 #include "ui/common/LogErrorPanel.h"
+#include "ui/common/AxisStatusPanel.h"
 #include "ui/pages/AxisConfigPage.h"
 #include "ui/pages/RangeLimitPage.h"
 #include "ui/pages/InitializationPage.h"
@@ -66,6 +67,7 @@ private:
     LogErrorPanel *m_logPanel;
     QListWidget *m_navList;
     QStackedWidget *m_pageStack;
+    AxisStatusPanel *m_axisStatusPanel;
 
     // 페이지들
     AxisConfigPage *m_axisConfigPage;
