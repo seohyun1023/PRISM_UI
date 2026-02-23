@@ -1,0 +1,354 @@
+#include "MotionPreviewWidget.h"
+#include <QPainter>
+#include <QPainterPath>
+#include <QLinearGradient>
+#include <QtMath>
+#include <algorithm>
+
+// ── 기본 색상 팔레트 ──────────────────────────────
+const QVector<QColor>& MotionPreviewWidget::defaultColors()
+{
+    static const QVector<QColor> colors = {
+        QColor(33, 150, 243),   // Blue
+        QColor(76, 175, 80),    // Green
+        QColor(255, 152, 0),    // Orange
+        QColor(244, 67, 54),    // Red
+        QColor(156, 39, 176),   // Purple
+        QColor(0, 188, 212),    // Cyan
+        QColor(255, 235, 59),   // Yellow
+        QColor(233, 30, 99),    // Pink
+    };
+    return colors;
+}
+
+QColor MotionPreviewWidget::nextColor() const
+{
+    const auto &colors = defaultColors();
+    return colors[m_tracks.size() % colors.size()];
+}
+
+// ── 생성자 ─────────────────────────────────────────
+MotionPreviewWidget::MotionPreviewWidget(QWidget *parent)
+    : QWidget(parent)
+{
+    setMinimumHeight(130);
+    setMaximumHeight(180);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+// ── 녹화 시작/정지 ────────────────────────────────
+void MotionPreviewWidget::startRecording()
+{
+    m_recording = true;
+    m_elapsed = 0.0;
+    // 기존 데이터 초기화
+    for (auto &track : m_tracks) {
+        track.samples.clear();
+    }
+    update();
+}
+
+void MotionPreviewWidget::stopRecording()
+{
+    m_recording = false;
+    update();
+}
+
+// ── 실시간 데이터 추가 ────────────────────────────
+void MotionPreviewWidget::addSample(int axisNumber, const QString &axisName, double position)
+{
+    if (!m_tracks.contains(axisNumber)) {
+        AxisTrack track;
+        track.name = axisName;
+        track.color = nextColor();
+        m_tracks[axisNumber] = track;
+    }
+
+    auto &track = m_tracks[axisNumber];
+    if (track.name.isEmpty() || track.name != axisName) {
+        track.name = axisName;
+    }
+    track.samples.append(qMakePair(m_elapsed, position));
+
+    // 메모리 관리: 오래된 샘플 제거 (보이는 범위 + 여유 2초)
+    double cutoff = m_elapsed - m_visibleDuration - 2.0;
+    while (!track.samples.isEmpty() && track.samples.first().first < cutoff) {
+        track.samples.removeFirst();
+    }
+}
+
+void MotionPreviewWidget::setAxisInfo(int axisNumber, const QString &name, const QColor &color)
+{
+    if (!m_tracks.contains(axisNumber)) {
+        AxisTrack track;
+        track.name = name;
+        track.color = color;
+        m_tracks[axisNumber] = track;
+    } else {
+        m_tracks[axisNumber].name = name;
+        m_tracks[axisNumber].color = color;
+    }
+}
+
+void MotionPreviewWidget::clearAll()
+{
+    m_tracks.clear();
+    m_elapsed = 0.0;
+    m_recording = false;
+    update();
+}
+
+void MotionPreviewWidget::setElapsed(double seconds)
+{
+    m_elapsed = seconds;
+}
+
+void MotionPreviewWidget::setVisibleDuration(double seconds)
+{
+    m_visibleDuration = qMax(seconds, 2.0);
+    update();
+}
+
+// ── 페인트 ─────────────────────────────────────────
+void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+
+    const int w = width();
+    const int h = height();
+    const int marginL = 50;   // 왼쪽 여백 (축 레이블 공간)
+    const int marginR = 12;
+    const int marginT = 24;   // 타이틀 영역
+    const int marginB = 20;   // 하단 시간 눈금
+
+    const int graphW = w - marginL - marginR;
+    const int graphH = h - marginT - marginB;
+
+    // ── 배경 ──
+    p.fillRect(rect(), QColor(22, 22, 22));
+
+    // 그래프 영역 배경 (약간 밝은 톤)
+    QLinearGradient bgGrad(marginL, marginT, marginL, marginT + graphH);
+    bgGrad.setColorAt(0.0, QColor(30, 32, 36));
+    bgGrad.setColorAt(1.0, QColor(24, 24, 28));
+    p.fillRect(marginL, marginT, graphW, graphH, bgGrad);
+
+    // ── 타이틀 바 ──
+    p.setPen(QColor(180, 180, 180));
+    QFont titleFont("Segoe UI", 9, QFont::Bold);
+    p.setFont(titleFont);
+
+    QString titleText = m_recording
+        ? QString("● 모션 프리뷰  —  녹화 중  %1s").arg(m_elapsed, 0, 'f', 1)
+        : "모션 프리뷰";
+    if (m_recording) {
+        // 녹화 점멸 효과
+        int blink = static_cast<int>(m_elapsed * 2) % 2;
+        p.setPen(blink ? QColor(244, 67, 54) : QColor(180, 60, 60));
+    }
+    p.drawText(marginL, 4, graphW, marginT - 4, Qt::AlignLeft | Qt::AlignVCenter, titleText);
+
+    if (graphW <= 0 || graphH <= 0) return;
+
+    // ── 시간 범위 계산 ──
+    double timeEnd = qMax(m_elapsed, m_visibleDuration);
+    double timeStart = timeEnd - m_visibleDuration;
+    if (timeStart < 0.0) timeStart = 0.0;
+
+    // ── 그리드 ──
+    p.setPen(QPen(QColor(50, 50, 55), 1));
+    // 수직 그리드 (시간)
+    int numVLines = 6;
+    for (int i = 0; i <= numVLines; ++i) {
+        int x = marginL + graphW * i / numVLines;
+        p.drawLine(x, marginT, x, marginT + graphH);
+    }
+    // 수평 그리드
+    int numHLines = 4;
+    for (int i = 0; i <= numHLines; ++i) {
+        int y = marginT + graphH * i / numHLines;
+        p.drawLine(marginL, y, marginL + graphW, y);
+    }
+
+    // ── 시간 눈금 라벨 ──
+    p.setPen(QColor(120, 120, 120));
+    QFont smallFont("Segoe UI", 7);
+    p.setFont(smallFont);
+    for (int i = 0; i <= numVLines; ++i) {
+        double t = timeStart + (timeEnd - timeStart) * i / numVLines;
+        int x = marginL + graphW * i / numVLines;
+        p.drawText(x - 20, marginT + graphH + 2, 40, 16, Qt::AlignHCenter | Qt::AlignTop,
+                   QString::number(t, 'f', 1) + "s");
+    }
+
+    // ── 데이터가 없으면 안내 문구 ──
+    bool hasData = false;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        if (!it.value().samples.isEmpty()) { hasData = true; break; }
+    }
+    if (!hasData) {
+        p.setPen(QColor(100, 100, 100));
+        QFont msgFont("Segoe UI", 10);
+        p.setFont(msgFont);
+        QString msg = m_recording ? "데이터 수신 대기 중..." : "녹화를 시작하면 실시간 그래프가 표시됩니다";
+        p.drawText(marginL, marginT, graphW, graphH, Qt::AlignCenter, msg);
+        return;
+    }
+
+    // ── Y축 범위 자동 계산 (전체 트랙 통합) ──
+    double globalMin = 1e18, globalMax = -1e18;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        for (const auto &s : it.value().samples) {
+            if (s.second < globalMin) globalMin = s.second;
+            if (s.second > globalMax) globalMax = s.second;
+        }
+    }
+    if (qAbs(globalMax - globalMin) < 0.1) {
+        globalMin -= 5.0;
+        globalMax += 5.0;
+    }
+    // 여유 10%
+    double range = globalMax - globalMin;
+    globalMin -= range * 0.1;
+    globalMax += range * 0.1;
+
+    // ── Y축 라벨 ──
+    p.setPen(QColor(100, 100, 100));
+    p.setFont(smallFont);
+    for (int i = 0; i <= numHLines; ++i) {
+        double val = globalMax - (globalMax - globalMin) * i / numHLines;
+        int y = marginT + graphH * i / numHLines;
+        p.drawText(2, y - 7, marginL - 6, 14, Qt::AlignRight | Qt::AlignVCenter,
+                   QString::number(val, 'f', 1));
+    }
+
+    // ── 좌표 변환 람다 ──
+    auto timeToX = [&](double t) -> double {
+        if (timeEnd <= timeStart) return marginL;
+        return marginL + graphW * (t - timeStart) / (timeEnd - timeStart);
+    };
+    auto posToY = [&](double pos) -> double {
+        double ratio = (pos - globalMin) / (globalMax - globalMin);
+        ratio = qBound(0.0, ratio, 1.0);
+        return marginT + graphH * (1.0 - ratio);
+    };
+
+    // ── 클립 영역 설정 ──
+    p.setClipRect(marginL, marginT, graphW, graphH);
+
+    // ── 각 트랙 그리기 ──
+    int legendX = marginL + 8;
+    int legendY = marginT + 4;
+
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        const AxisTrack &track = it.value();
+        if (track.samples.size() < 2) continue;
+
+        // 글로우 효과를 위한 반투명 넓은 선
+        QPen glowPen(track.color);
+        glowPen.setWidthF(4.0);
+        QColor glowColor = track.color;
+        glowColor.setAlpha(40);
+        glowPen.setColor(glowColor);
+        p.setPen(glowPen);
+
+        QPainterPath path;
+        bool started = false;
+        for (const auto &s : track.samples) {
+            double x = timeToX(s.first);
+            double y = posToY(s.second);
+            if (!started) { path.moveTo(x, y); started = true; }
+            else { path.lineTo(x, y); }
+        }
+        p.drawPath(path);
+
+        // 메인 라인
+        QPen mainPen(track.color, 1.8);
+        p.setPen(mainPen);
+        p.drawPath(path);
+
+        // 마지막 점에 현재값 표시 (빛나는 점)
+        const auto &last = track.samples.last();
+        double lx = timeToX(last.first);
+        double ly = posToY(last.second);
+
+        // 외곽 원 (글로우)
+        p.setBrush(Qt::NoBrush);
+        QPen dotGlow(track.color);
+        dotGlow.setWidthF(1.5);
+        QColor dotGlowColor = track.color;
+        dotGlowColor.setAlpha(80);
+        dotGlow.setColor(dotGlowColor);
+        p.setPen(dotGlow);
+        p.drawEllipse(QPointF(lx, ly), 5, 5);
+
+        // 내곽 점
+        p.setBrush(track.color);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(lx, ly), 2.5, 2.5);
+    }
+
+    p.setClipping(false);
+
+    // ── 범례 (우상단) ──
+    p.setFont(QFont("Segoe UI", 8));
+    legendX = marginL + graphW - 10;
+    legendY = marginT + 6;
+
+    // 먼저 범례 폭 계산
+    QVector<QPair<int, const AxisTrack*>> legendItems;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        if (!it.value().samples.isEmpty()) {
+            legendItems.append(qMakePair(it.key(), &it.value()));
+        }
+    }
+
+    int legendItemW = 0;
+    QFontMetrics fm(p.font());
+    for (const auto &item : legendItems) {
+        int tw = fm.horizontalAdvance(item.second->name + " 000.0");
+        if (tw > legendItemW) legendItemW = tw;
+    }
+    int legendTotalH = legendItems.size() * 16 + 6;
+    int legendTotalW = legendItemW + 24;
+
+    int lx0 = marginL + graphW - legendTotalW - 4;
+    int ly0 = marginT + 4;
+
+    // 범례 배경
+    QColor legendBg(22, 22, 22, 180);
+    p.setBrush(legendBg);
+    p.setPen(QPen(QColor(60, 60, 60), 1));
+    p.drawRoundedRect(lx0, ly0, legendTotalW, legendTotalH, 3, 3);
+
+    int lyy = ly0 + 4;
+    for (const auto &item : legendItems) {
+        const AxisTrack &track = *item.second;
+        // 색상 사각형
+        p.setBrush(track.color);
+        p.setPen(Qt::NoPen);
+        p.drawRoundedRect(lx0 + 6, lyy + 2, 10, 10, 2, 2);
+
+        // 텍스트
+        p.setPen(QColor(200, 200, 200));
+        double lastVal = track.samples.isEmpty() ? 0.0 : track.samples.last().second;
+        p.drawText(lx0 + 20, lyy, legendTotalW - 24, 14, Qt::AlignLeft | Qt::AlignVCenter,
+                   QString("%1  %2").arg(track.name).arg(lastVal, 0, 'f', 1));
+        lyy += 16;
+    }
+
+    // ── 현재 시간 표시선 (녹화 중일 때) ──
+    if (m_recording) {
+        double cx = timeToX(m_elapsed);
+        if (cx >= marginL && cx <= marginL + graphW) {
+            p.setPen(QPen(QColor(244, 67, 54, 120), 1, Qt::DashLine));
+            p.drawLine(QPointF(cx, marginT), QPointF(cx, marginT + graphH));
+        }
+    }
+
+    // ── 테두리 ──
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(60, 60, 65), 1));
+    p.drawRect(marginL, marginT, graphW, graphH);
+}

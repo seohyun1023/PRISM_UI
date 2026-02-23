@@ -78,6 +78,21 @@ void XTouchExtenderWidget::setMappedAxis(int channel, int axisNumber)
     update();
 }
 
+void XTouchExtenderWidget::setCurrentPosition(int channel, double position)
+{
+    if (channel < 0 || channel >= NUM_CHANNELS) return;
+    m_channels[channel].currentPosition = position;
+    update();
+}
+
+void XTouchExtenderWidget::setAxisRange(int channel, double limitMin, double limitMax)
+{
+    if (channel < 0 || channel >= NUM_CHANNELS) return;
+    m_channels[channel].limitMin = limitMin;
+    m_channels[channel].limitMax = limitMax;
+    update();
+}
+
 void XTouchExtenderWidget::setScribbleColor(int channel, const QColor &color)
 {
     if (channel < 0 || channel >= NUM_CHANNELS) return;
@@ -210,7 +225,23 @@ void XTouchExtenderWidget::drawChannelStrip(QPainter &painter, int index, const 
     painter.setPen(QPen(QColor(40, 40, 45), 1));
     painter.drawRect(x, y, w, h);
 
-    // 선택된 채널 하이라이트
+    // SEL 활성화된 채널 하이라이트 (옅은 흰색/회색 글로우)
+    if (ch.selectOn) {
+        // 외곽 글로우
+        painter.setPen(QPen(QColor(180, 180, 185, 90), 2));
+        painter.setBrush(QColor(200, 200, 205, 14));
+        painter.drawRect(x + 1, y + 1, w - 2, h - 2);
+
+        // 내부 상단 밝기 오버레이
+        QLinearGradient selGlow(x, y, x, y + h / 3);
+        selGlow.setColorAt(0.0, QColor(200, 200, 205, 22));
+        selGlow.setColorAt(1.0, QColor(200, 200, 205, 0));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(selGlow);
+        painter.drawRect(x + 2, y + 2, w - 4, h / 3);
+    }
+
+    // 선택된 채널 하이라이트 (클릭 선택)
     if (index == m_selectedChannel) {
         painter.setPen(QPen(QColor(0x42, 0xA5, 0xF5, 180), 2));
         painter.setBrush(QColor(0x42, 0xA5, 0xF5, 15));
@@ -237,8 +268,20 @@ void XTouchExtenderWidget::drawChannelStrip(QPainter &painter, int index, const 
 
     // ────── 2) 스크리블 스트립 (컬러 LCD) ──────
     int scribbleH = qMin(scribbleAreaH, 30);
-    drawScribbleStrip(painter, x + margin + 1, currentY, w - margin * 2 - 2, scribbleH,
-                      ch.channelName, ch.faderValue, ch.scribbleColor);
+    int scribbleX = x + margin + 1;
+    int scribbleW = w - margin * 2 - 2;
+    m_scribbleRects[index] = QRect(scribbleX, currentY, scribbleW, scribbleH);
+
+    // 축 이름과 현재위치를 LCD에 표시
+    QString displayName = ch.channelName;
+    QString displayValue;
+    if (ch.mappedAxis >= 0) {
+        displayValue = QString::number(ch.currentPosition, 'f', 2);
+    } else {
+        displayValue = QString::number(ch.faderValue);
+    }
+    drawScribbleStrip(painter, scribbleX, currentY, scribbleW, scribbleH,
+                      displayName, displayValue, ch.scribbleColor);
     currentY += scribbleH + 4;
 
     // ────── 3) 버튼 영역 (사각 스위치, 더 크게) ──────
@@ -257,14 +300,34 @@ void XTouchExtenderWidget::drawChannelStrip(QPainter &painter, int index, const 
     drawButton(painter, btnX, currentY, btnW, btnH, "MUTE", ch.muteOn, QColor(0xEE, 0xCC, 0x00));
     currentY += btnH + btnGap;
 
-    drawButton(painter, btnX, currentY, btnW, btnH, "SEL", ch.selectOn, QColor(0x2E, 0xCC, 0x40));
+    drawButton(painter, btnX, currentY, btnW, btnH, "SEL", ch.selectOn, QColor(170, 175, 180));
+    m_selBtnRects[index] = QRect(btnX, currentY, btnW, btnH);
     currentY += btnH + 5;
 
     // ────── 4) 페이더 (모터라이즈드) ──────
     int faderH = y + h - currentY - 16;
     if (faderH < 40) faderH = 40;
     int faderW = w - margin * 2 - 4;
-    drawFader(painter, x + margin + 2, currentY, faderW, faderH, ch.faderValue);
+    int faderX = x + margin + 2;
+    m_faderRects[index] = QRect(faderX, currentY, faderW, faderH);
+
+    // SEL 활성 시 페이더 트랙에 활성화 글로우 표시
+    if (ch.selectOn) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(200, 200, 205, 12));
+        painter.drawRoundedRect(faderX - 3, currentY - 3, faderW + 6, faderH + 6, 4, 4);
+        painter.setPen(QPen(QColor(180, 180, 185, 60), 1));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(faderX - 2, currentY - 2, faderW + 4, faderH + 4, 3, 3);
+    }
+
+    // SEL 활성 + 축 매핑 → 모터 레인지 페이더, 아니면 기본 MIDI 페이더
+    if (ch.selectOn && ch.mappedAxis >= 0) {
+        drawMotorFader(painter, faderX, currentY, faderW, faderH,
+                       ch.currentPosition, ch.limitMin, ch.limitMax);
+    } else {
+        drawFader(painter, faderX, currentY, faderW, faderH, ch.faderValue);
+    }
 
     // ────── 5) 매핑 축 정보 ──────
     if (ch.mappedAxis >= 0) {
@@ -436,6 +499,110 @@ void XTouchExtenderWidget::drawFader(QPainter &painter, int x, int y, int w, int
 }
 
 // ═════════════════════════════════════════════════════
+//  모터 레인지 페이더 (위치 직접 표현)
+// ═════════════════════════════════════════════════════
+void XTouchExtenderWidget::drawMotorFader(QPainter &painter, int x, int y, int w, int h,
+                                           double position, double limitMin, double limitMax)
+{
+    int trackW = 5;
+    int trackX = x + (w - trackW) / 2;
+
+    // ─── 페이더 트랙 배경 ───
+    QLinearGradient slotGrad(trackX - 2, y, trackX + trackW + 2, y);
+    slotGrad.setColorAt(0.0, QColor(5, 5, 7));
+    slotGrad.setColorAt(0.3, QColor(12, 12, 15));
+    slotGrad.setColorAt(0.7, QColor(12, 12, 15));
+    slotGrad.setColorAt(1.0, QColor(5, 5, 7));
+    painter.setBrush(slotGrad);
+    painter.setPen(QPen(QColor(8, 8, 10), 1));
+    painter.drawRoundedRect(trackX - 2, y - 2, trackW + 4, h + 4, 3, 3);
+
+    // 트랙 중앙
+    painter.setBrush(QColor(18, 18, 22));
+    painter.setPen(Qt::NoPen);
+    painter.drawRect(trackX, y, trackW, h);
+
+    // ─── 눈금 + 모터 레인지 라벨 ───
+    double range = limitMax - limitMin;
+    int numTicks = 11;
+    QFont tickFont;
+    tickFont.setPixelSize(7);
+    tickFont.setFamily("Consolas");
+    painter.setFont(tickFont);
+
+    for (int i = 0; i <= numTicks; ++i) {
+        int ty = y + h * i / numTicks;
+        bool major = (i == 0 || i == numTicks || i == numTicks / 2);
+        int tickLen = major ? w / 3 : w / 5;
+
+        painter.setPen(QPen(major ? QColor(80, 80, 90) : QColor(50, 50, 55), 1));
+        painter.drawLine(x, ty, x + tickLen, ty);
+        painter.drawLine(x + w - tickLen, ty, x + w, ty);
+
+        // 주요 눈금에 위치값 라벨 표시 (상단=max, 중앙=center, 하단=min)
+        if (major) {
+            double tickPos = limitMax - (range * i / numTicks);
+            QString label = QString::number(tickPos, 'f', 1);
+            painter.setPen(QColor(170, 170, 178, 180));
+            painter.drawText(QRect(x + w + 2, ty - 5, 30, 10), Qt::AlignLeft | Qt::AlignVCenter, label);
+        }
+    }
+
+    // ─── 페이더 캡 (모터 위치 기반) ───
+    double normalized = 0.0;
+    if (range > 0.0001) {
+        normalized = (position - limitMin) / range;
+    }
+    normalized = qBound(0.0, normalized, 1.0);
+
+    int capH = 20;
+    int capW = w;
+    int capY = y + h - static_cast<int>(normalized * (h - capH)) - capH;
+    int capX = x;
+
+    // 캡 그림자
+    painter.setBrush(QColor(0, 0, 0, 80));
+    painter.setPen(Qt::NoPen);
+    painter.drawRoundedRect(capX + 1, capY + 2, capW, capH, 2, 2);
+
+    // 캡 몸체 (밝은 실버 - 활성화 강조)
+    QLinearGradient capGrad(capX, capY, capX, capY + capH);
+    capGrad.setColorAt(0.00, QColor(160, 160, 168));
+    capGrad.setColorAt(0.15, QColor(125, 125, 133));
+    capGrad.setColorAt(0.35, QColor(140, 140, 148));
+    capGrad.setColorAt(0.50, QColor(155, 155, 163));
+    capGrad.setColorAt(0.65, QColor(140, 140, 148));
+    capGrad.setColorAt(0.85, QColor(125, 125, 133));
+    capGrad.setColorAt(1.00, QColor(100, 100, 108));
+    painter.setBrush(capGrad);
+    painter.setPen(QPen(QColor(80, 80, 88), 1));
+    painter.drawRoundedRect(capX, capY, capW, capH, 2, 2);
+
+    // 캡 그립 라인
+    int lineY = capY + capH / 2;
+    painter.setPen(QPen(QColor(95, 95, 103), 1));
+    painter.drawLine(capX + 3, lineY - 3, capX + capW - 3, lineY - 3);
+    painter.drawLine(capX + 3, lineY, capX + capW - 3, lineY);
+    painter.drawLine(capX + 3, lineY + 3, capX + capW - 3, lineY + 3);
+
+    // 밝은 반사광
+    painter.setPen(QPen(QColor(180, 180, 190, 80), 1));
+    painter.drawLine(capX + 3, lineY - 4, capX + capW - 3, lineY - 4);
+    painter.drawLine(capX + 3, lineY - 1, capX + capW - 3, lineY - 1);
+    painter.drawLine(capX + 3, lineY + 2, capX + capW - 3, lineY + 2);
+
+    // ─── 현재 위치값 표시 (캡 옆) ───
+    painter.setPen(QColor(210, 210, 218));
+    QFont posFont;
+    posFont.setPixelSize(8);
+    posFont.setBold(true);
+    posFont.setFamily("Consolas");
+    painter.setFont(posFont);
+    painter.drawText(QRect(capX - 2, capY - 10, capW + 4, 10),
+                     Qt::AlignCenter, QString::number(position, 'f', 2));
+}
+
+// ═════════════════════════════════════════════════════
 //  버튼 (사각 스위치 스타일 - 크게)
 // ═════════════════════════════════════════════════════
 void XTouchExtenderWidget::drawButton(QPainter &painter, int x, int y, int w, int h, const QString &label, bool on, const QColor &onColor)
@@ -504,7 +671,7 @@ void XTouchExtenderWidget::drawButton(QPainter &painter, int x, int y, int w, in
 //  스크리블 스트립 (컬러 LCD 디스플레이)
 // ═════════════════════════════════════════════════════
 void XTouchExtenderWidget::drawScribbleStrip(QPainter &painter, int x, int y, int w, int h,
-                                              const QString &text, int value, const QColor &bgColor)
+                                              const QString &text, const QString &valueText, const QColor &bgColor)
 {
     // LCD 외곽 프레임
     painter.setBrush(QColor(5, 5, 5));
@@ -527,7 +694,7 @@ void XTouchExtenderWidget::drawScribbleStrip(QPainter &painter, int x, int y, in
         painter.drawLine(x, ly, x + w, ly);
     }
 
-    // 채널 이름
+    // 축 이름 (상단) - CH1 대신 축 이름 표시
     QColor textColor = bgColor.lighter(180);
     painter.setPen(textColor);
     QFont lcdFont;
@@ -537,14 +704,13 @@ void XTouchExtenderWidget::drawScribbleStrip(QPainter &painter, int x, int y, in
     painter.setFont(lcdFont);
     painter.drawText(QRect(x + 2, y + 1, w - 4, h / 2), Qt::AlignCenter, text);
 
-    // 값 표시
+    // 현재 위치 (하단) - 현재위치 값 표시
     QColor valueColor = bgColor.lighter(120);
     painter.setPen(valueColor);
     lcdFont.setPixelSize(qMin(h * 3 / 10, 9));
     lcdFont.setBold(false);
     painter.setFont(lcdFont);
-    painter.drawText(QRect(x + 2, y + h / 2, w - 4, h / 2), Qt::AlignCenter,
-                     QString::number(value));
+    painter.drawText(QRect(x + 2, y + h / 2, w - 4, h / 2), Qt::AlignCenter, valueText);
 }
 
 // ═════════════════════════════════════════════════════
@@ -556,9 +722,83 @@ void XTouchExtenderWidget::mousePressEvent(QMouseEvent *event)
     if (ch >= 0) {
         m_selectedChannel = ch;
         emit channelClicked(ch);
+
+        // LCD 스크리블 스트립 영역 클릭 감지
+        if (m_scribbleRects[ch].contains(event->pos())) {
+            emit scribbleClicked(ch);
+        }
+
+        // SEL 버튼 영역 클릭 감지 → 토글
+        if (m_selBtnRects[ch].contains(event->pos())) {
+            m_channels[ch].selectOn = !m_channels[ch].selectOn;
+            emit selectToggled(ch, m_channels[ch].selectOn);
+        }
+
+        // 페이더 영역 드래그 시작 (SEL이 활성화된 채널만)
+        if (m_faderRects[ch].contains(event->pos()) && m_channels[ch].selectOn) {
+            m_draggingFader = true;
+            m_draggingChannel = ch;
+
+            // 클릭 위치에서 모터 위치 직접 계산
+            const QRect &fr = m_faderRects[ch];
+            double normalizedY = 1.0 - double(event->pos().y() - fr.y()) / double(fr.height());
+            normalizedY = qBound(0.0, normalizedY, 1.0);
+
+            if (m_channels[ch].mappedAxis >= 0) {
+                // 매핑된 축: 모터 위치 직접 계산
+                double lMin = m_channels[ch].limitMin;
+                double lMax = m_channels[ch].limitMax;
+                double targetPos = lMin + normalizedY * (lMax - lMin);
+                m_channels[ch].currentPosition = targetPos;
+                emit faderPositionChanged(ch, targetPos);
+            } else {
+                // 미매핑: 기존 MIDI 값
+                int newValue = static_cast<int>(normalizedY * 127);
+                m_channels[ch].faderValue = newValue;
+                emit faderDragged(ch, newValue);
+            }
+            update();
+        }
+
         update();
     }
     QWidget::mousePressEvent(event);
+}
+
+void XTouchExtenderWidget::mouseMoveEvent(QMouseEvent *event)
+{
+    if (m_draggingFader && m_draggingChannel >= 0 && m_draggingChannel < NUM_CHANNELS) {
+        const QRect &fr = m_faderRects[m_draggingChannel];
+        double normalizedY = 1.0 - double(event->pos().y() - fr.y()) / double(fr.height());
+        normalizedY = qBound(0.0, normalizedY, 1.0);
+
+        auto &chan = m_channels[m_draggingChannel];
+        if (chan.mappedAxis >= 0 && chan.selectOn) {
+            // 매핑된 축: 모터 위치 직접 계산
+            double targetPos = chan.limitMin + normalizedY * (chan.limitMax - chan.limitMin);
+            if (qAbs(targetPos - chan.currentPosition) > 0.01) {
+                chan.currentPosition = targetPos;
+                emit faderPositionChanged(m_draggingChannel, targetPos);
+                update();
+            }
+        } else {
+            // 미매핑: MIDI 값
+            int newValue = static_cast<int>(normalizedY * 127);
+            if (newValue != chan.faderValue) {
+                chan.faderValue = newValue;
+                emit faderDragged(m_draggingChannel, newValue);
+                update();
+            }
+        }
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void XTouchExtenderWidget::mouseReleaseEvent(QMouseEvent *event)
+{
+    m_draggingFader = false;
+    m_draggingChannel = -1;
+    QWidget::mouseReleaseEvent(event);
 }
 
 int XTouchExtenderWidget::channelAtPos(const QPoint &pos) const

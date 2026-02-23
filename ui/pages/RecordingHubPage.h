@@ -19,6 +19,7 @@
 #include "../../engine/EngineClient.h"
 
 class XTouchExtenderWidget;
+class MotionPreviewWidget;
 
 class RecordingHubPage : public QWidget
 {
@@ -93,6 +94,9 @@ private:
     QPushButton *m_addPointBtn;
     QPushButton *m_removePointBtn;
     QPushButton *m_captureCurrentBtn;
+
+    // 모션 프리뷰 (실시간 녹화 그래프)
+    MotionPreviewWidget *m_motionPreview;
 
     // 실시간 모니터링
     QTableWidget *m_motorStatusTable;

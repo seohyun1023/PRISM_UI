@@ -48,6 +48,8 @@ set(COMMON_UI_SOURCES
     ui/common/AxisStatusPanel.cpp
     ui/widgets/XTouchExtenderWidget.h
     ui/widgets/XTouchExtenderWidget.cpp
+    ui/widgets/MotionPreviewWidget.h
+    ui/widgets/MotionPreviewWidget.cpp
 )
 
 # Page UI elements
