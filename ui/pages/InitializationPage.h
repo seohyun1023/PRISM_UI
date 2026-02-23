@@ -20,6 +20,8 @@
 struct AxisInitState {
     int axisNumber = -1;
     QString axisName;
+    int initOrder = 0;          // 초기화 순서
+    bool sensorEnabled = false; // 센서 사용 여부 (개요 표시용)
     int currentStep = 0;
     int totalSteps = 7;  // 7단계 프로세스
     double progress = 0.0;
@@ -57,6 +59,7 @@ private:
     void setupUi();
     void refreshAxisList();
     void updateProgressDisplay();
+    void updateOverviewDisplay();
 
     EngineClient *m_engine;
     AxisConfigModel *m_model = nullptr;
@@ -65,6 +68,9 @@ private:
     QListWidget *m_sequenceList;
     QPushButton *m_moveUpBtn;
     QPushButton *m_moveDownBtn;
+
+    // 초기화 단계 개요 테이블
+    QTableWidget *m_overviewTable;
 
     // 초기화 상태 표시
     QTableWidget *m_statusTable;

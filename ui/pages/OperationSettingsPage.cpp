@@ -204,17 +204,9 @@ void OperationSettingsPage::setupUi()
     );
     connect(m_applyBtn, &QPushButton::clicked, this, &OperationSettingsPage::onApply);
 
-    m_sendBtn = new QPushButton("엔진 전송", this);
-    m_sendBtn->setStyleSheet(
-        "QPushButton { background: #E65100; color: white; font-weight: bold; padding: 8px 16px; border-radius: 4px; }"
-        "QPushButton:hover { background: #F57C00; }"
-    );
-    connect(m_sendBtn, &QPushButton::clicked, this, &OperationSettingsPage::onSendToEngine);
-
     btnLayout->addStretch();
     btnLayout->addWidget(m_resetBtn);
     btnLayout->addWidget(m_applyBtn);
-    btnLayout->addWidget(m_sendBtn);
     mainLayout->addLayout(btnLayout);
 
     setStyleSheet("background-color: #1e1e1e;");
@@ -251,7 +243,6 @@ void OperationSettingsPage::setFormEnabled(bool enabled)
     m_retryCountSpin->setEnabled(enabled);
     m_retryDelaySpin->setEnabled(enabled);
     m_applyBtn->setEnabled(enabled);
-    m_sendBtn->setEnabled(enabled);
 }
 
 void OperationSettingsPage::onApply()
@@ -269,15 +260,13 @@ void OperationSettingsPage::onApply()
     m_settings.errorRetryDelay = m_retryDelaySpin->value();
 
     emit settingsChanged();
-    QMessageBox::information(this, "적용", "운용 설정이 적용되었습니다.");
-}
 
-void OperationSettingsPage::onSendToEngine()
-{
-    onApply();
+    // 엔진 연결 시 자동 전송
     if (m_engine) {
         m_engine->setOperationSettings(m_settings.toJson());
     }
+
+    QMessageBox::information(this, "적용 완료", "운용 설정이 적용되었습니다.");
 }
 
 void OperationSettingsPage::onLockToggle()

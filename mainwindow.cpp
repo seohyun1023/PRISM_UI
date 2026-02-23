@@ -236,6 +236,9 @@ void MainWindow::setupConnections()
     }
     if (m_rangeLimitPage) {
         connect(m_rangeLimitPage, &RangeLimitPage::rangeConfigured, this, &MainWindow::onRangeConfigured);
+        connect(m_rangeLimitPage, &RangeLimitPage::motorStateChanged, this, [this](int axisNumber, const MotorState &state) {
+            if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
+        });
     }
     if (m_initPage) {
         connect(m_initPage, &InitializationPage::initializationComplete, this, &MainWindow::onInitializationComplete);

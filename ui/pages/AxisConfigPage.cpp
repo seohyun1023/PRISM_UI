@@ -329,23 +329,26 @@ void AxisConfigPage::setupUi()
     );
     connect(m_removeButton, &QPushButton::clicked, this, &AxisConfigPage::onRemoveAxis);
 
-    // 엔진 전송 버튼 추가
-    auto *sendButton = new QPushButton("엔진 전송", this);
-    sendButton->setStyleSheet(
-        "QPushButton { background: #E65100; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
-        "QPushButton:hover { background: #F57C00; }"
+    // 적용 버튼 (모델 저장 + 엔진 전송 통합)
+    auto *applyButton = new QPushButton("적용", this);
+    applyButton->setStyleSheet(
+        "QPushButton { background: #1565C0; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
+        "QPushButton:hover { background: #1976D2; }"
     );
-    connect(sendButton, &QPushButton::clicked, this, [this]() {
-        if (!m_model || !m_engine) return;
-        QJsonObject configJson = m_model->toJson();
-        m_engine->setAxisConfig(configJson);
-        QMessageBox::information(this, "전송 완료", "엔진에 설정을 전송했습니다.");
+    connect(applyButton, &QPushButton::clicked, this, [this]() {
+        if (!m_model) return;
+        // 엔진 연결 시 자동 전송
+        if (m_engine) {
+            QJsonObject configJson = m_model->toJson();
+            m_engine->setAxisConfig(configJson);
+        }
+        QMessageBox::information(this, "적용 완료", "축 설정이 적용되었습니다.");
     });
 
     btnLayout->addWidget(m_addButton);
     btnLayout->addWidget(m_removeButton);
     btnLayout->addStretch();
-    btnLayout->addWidget(sendButton);
+    btnLayout->addWidget(applyButton);
     mainLayout->addLayout(btnLayout);
 
     setStyleSheet("background-color: #1e1e1e;");

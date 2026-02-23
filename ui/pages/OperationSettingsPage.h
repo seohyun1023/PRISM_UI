@@ -57,7 +57,6 @@ signals:
 
 private slots:
     void onApply();
-    void onSendToEngine();
     void onLockToggle();
     void onResetDefaults();
 
@@ -93,7 +92,6 @@ private:
     QLineEdit *m_passwordEdit;
 
     QPushButton *m_applyBtn;
-    QPushButton *m_sendBtn;
     QPushButton *m_resetBtn;
 };
 

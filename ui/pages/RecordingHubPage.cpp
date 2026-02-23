@@ -1,4 +1,5 @@
 #include "RecordingHubPage.h"
+#include "../widgets/XTouchExtenderWidget.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
@@ -6,6 +7,7 @@
 #include <QTableWidgetItem>
 #include <QMessageBox>
 #include <QSplitter>
+#include <QScrollArea>
 
 RecordingHubPage::RecordingHubPage(EngineClient *engine, QWidget *parent)
     : QWidget(parent)
@@ -154,22 +156,91 @@ void RecordingHubPage::setupUi()
     );
 
     auto *midiWidget = new QWidget(this);
-    setupMidiTab();
     auto *midiLayout = new QVBoxLayout(midiWidget);
+    midiLayout->setContentsMargins(6, 6, 6, 6);
+    midiLayout->setSpacing(6);
 
+    // ── MIDI 장치 연결 바 ──
+    auto *midiTopBar = new QHBoxLayout();
     m_midiStatusLabel = new QLabel("MIDI 장비: 미연결", this);
     m_midiStatusLabel->setStyleSheet("color: #FF9800; font-weight: bold; padding: 4px;");
-    midiLayout->addWidget(m_midiStatusLabel);
+    midiTopBar->addWidget(m_midiStatusLabel);
+    midiTopBar->addStretch();
 
-    m_midiMonitorTable = new QTableWidget(this);
-    m_midiMonitorTable->setColumnCount(3);
-    m_midiMonitorTable->setHorizontalHeaderLabels({"채널", "값", "매핑 축"});
-    m_midiMonitorTable->horizontalHeader()->setStretchLastSection(true);
-    m_midiMonitorTable->setStyleSheet(
+    m_midiDeviceCombo = new QComboBox(this);
+    m_midiDeviceCombo->addItem("X-Touch Extender");
+    m_midiDeviceCombo->addItem("X-Touch Compact");
+    m_midiDeviceCombo->setStyleSheet("QComboBox { background: #333; color: #eee; border: 1px solid #555; padding: 4px; min-width: 140px; }");
+    midiTopBar->addWidget(m_midiDeviceCombo);
+
+    m_midiRefreshBtn = new QPushButton("새로고침", this);
+    m_midiRefreshBtn->setStyleSheet("QPushButton { background: #455A64; color: white; padding: 4px 10px; border-radius: 3px; } QPushButton:hover { background: #607D8B; }");
+    midiTopBar->addWidget(m_midiRefreshBtn);
+
+    m_midiConnectBtn = new QPushButton("연결", this);
+    m_midiConnectBtn->setStyleSheet("QPushButton { background: #388E3C; color: white; font-weight: bold; padding: 4px 14px; border-radius: 3px; } QPushButton:hover { background: #43A047; }");
+    connect(m_midiConnectBtn, &QPushButton::clicked, this, [this]() {
+        m_midiStatusLabel->setText("MIDI 장비: " + m_midiDeviceCombo->currentText() + " (연결됨)");
+        m_midiStatusLabel->setStyleSheet("color: #4CAF50; font-weight: bold; padding: 4px;");
+        // 데모: 더미 데이터로 시각화
+        for (int i = 0; i < 8; ++i) {
+            m_xtouchWidget->setFaderValue(i, 30 + (i * 12) % 100);
+            m_xtouchWidget->setKnobValue(i, 20 + (i * 18) % 110);
+            m_xtouchWidget->setVuLevel(i, 1 + i % 7);
+            if (i < m_axisModel->count()) {
+                const auto &axis = m_axisModel->getAxis(i);
+                m_xtouchWidget->setChannelName(i, axis.axisName);
+                m_xtouchWidget->setMappedAxis(i, axis.axisNumber);
+            }
+        }
+    });
+    midiTopBar->addWidget(m_midiConnectBtn);
+    midiLayout->addLayout(midiTopBar);
+
+    // ── X-Touch Extender 시각화 위젯 ──
+    m_xtouchWidget = new XTouchExtenderWidget(this);
+    m_xtouchWidget->setMinimumHeight(320);
+
+    auto *scrollArea = new QScrollArea(this);
+    scrollArea->setWidget(m_xtouchWidget);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setStyleSheet("QScrollArea { border: 1px solid #444; background: #1a1a1a; }");
+    midiLayout->addWidget(scrollArea, 1);
+
+    // ── 채널 ↔ 축 매핑 테이블 ──
+    auto *mappingLabel = new QLabel("채널 → 모터 축 매핑", this);
+    mappingLabel->setStyleSheet("color: #ccc; font-weight: bold; font-size: 12px; padding: 2px;");
+    midiLayout->addWidget(mappingLabel);
+
+    m_midiMappingTable = new QTableWidget(8, 4, this);
+    m_midiMappingTable->setHorizontalHeaderLabels({"CH", "페이더 값", "노브 값", "매핑 축"});
+    m_midiMappingTable->horizontalHeader()->setStretchLastSection(true);
+    m_midiMappingTable->setMaximumHeight(180);
+    m_midiMappingTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_midiMappingTable->setStyleSheet(
         "QTableWidget { background: #1e1e1e; color: #ccc; gridline-color: #333; border: none; }"
         "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 4px; }"
     );
-    midiLayout->addWidget(m_midiMonitorTable);
+    for (int i = 0; i < 8; ++i) {
+        m_midiMappingTable->setItem(i, 0, new QTableWidgetItem(QString("CH %1").arg(i + 1)));
+        m_midiMappingTable->setItem(i, 1, new QTableWidgetItem("0"));
+        m_midiMappingTable->setItem(i, 2, new QTableWidgetItem("64"));
+        m_midiMappingTable->setItem(i, 3, new QTableWidgetItem("미매핑"));
+    }
+    midiLayout->addWidget(m_midiMappingTable);
+
+    // 기존 모니터 테이블은 숨김 처리 (하위 호환)
+    m_midiMonitorTable = new QTableWidget(this);
+    m_midiMonitorTable->setVisible(false);
+
+    // 채널 클릭 시 매핑 테이블 하이라이트
+    connect(m_xtouchWidget, &XTouchExtenderWidget::channelClicked, this, [this](int ch) {
+        if (ch >= 0 && ch < m_midiMappingTable->rowCount()) {
+            m_midiMappingTable->selectRow(ch);
+        }
+    });
+
+    setupMidiTab();
 
     auto *p2pWidget = new QWidget(this);
     auto *p2pLayout = new QVBoxLayout(p2pWidget);
@@ -431,5 +502,18 @@ void RecordingHubPage::onUpdateTimer()
         m_motorStatusTable->setItem(row, 2, new QTableWidgetItem(QString::number(state.currentVelocity, 'f', 3)));
         m_motorStatusTable->setItem(row, 3, new QTableWidgetItem(state.enabled ? "ON" : "OFF"));
         m_motorStatusTable->setItem(row, 4, new QTableWidgetItem(MotorState::controlModeToString(state.controlMode)));
+    }
+
+    // MIDI 매핑 테이블 실시간 갱신
+    if (m_xtouchWidget && m_midiMappingTable) {
+        for (int i = 0; i < 8; ++i) {
+            const auto &ch = m_xtouchWidget->channelState(i);
+            if (auto *item = m_midiMappingTable->item(i, 1))
+                item->setText(QString::number(ch.faderValue));
+            if (auto *item = m_midiMappingTable->item(i, 2))
+                item->setText(QString::number(ch.knobValue));
+            if (auto *item = m_midiMappingTable->item(i, 3))
+                item->setText(ch.mappedAxis >= 0 ? QString("Axis %1").arg(ch.mappedAxis) : "미매핑");
+        }
     }
 }

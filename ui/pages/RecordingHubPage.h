@@ -12,10 +12,13 @@
 #include <QDoubleSpinBox>
 #include <QGroupBox>
 #include <QTimer>
+#include <QScrollArea>
 
 #include "../../core/MotionData.h"
 #include "../../core/AxisConfig.h"
 #include "../../engine/EngineClient.h"
+
+class XTouchExtenderWidget;
 
 class RecordingHubPage : public QWidget
 {
@@ -76,6 +79,11 @@ private:
     // MIDI 모드
     QLabel *m_midiStatusLabel;
     QTableWidget *m_midiMonitorTable;
+    XTouchExtenderWidget *m_xtouchWidget;
+    QTableWidget *m_midiMappingTable;
+    QComboBox *m_midiDeviceCombo;
+    QPushButton *m_midiRefreshBtn;
+    QPushButton *m_midiConnectBtn;
 
     // P2P 모드
     QComboBox *m_p2pAxisCombo;

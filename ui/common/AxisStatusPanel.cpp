@@ -1,17 +1,19 @@
 #include "AxisStatusPanel.h"
-#include <QFrame>
 
 AxisStatusPanel::AxisStatusPanel(QWidget *parent)
     : QWidget(parent)
     , m_axisModel(nullptr)
+    , m_updateTimer(new QTimer(this))
 {
     setupUi();
+
+    connect(m_updateTimer, &QTimer::timeout, this, &AxisStatusPanel::onUpdateTimer);
+    m_updateTimer->setInterval(100);
+    m_updateTimer->start();
 }
 
 void AxisStatusPanel::setupUi()
 {
-    // 부모 위젯 스타일 - 자식에 영향 주지 않도록
-    // MainWindow의 전역 스타일을 오버라이드
     setStyleSheet(
         "AxisStatusPanel { background-color: #252525; }"
         "AxisStatusPanel QLabel { color: #ffffff; }"
@@ -26,150 +28,110 @@ void AxisStatusPanel::setupUi()
     header->setStyleSheet(
         "QLabel { "
         "background-color: #1e1e1e; "
-        "padding: 8px; "
+        "padding: 5px 6px; "
         "font-weight: bold; "
-        "font-size: 12px; "
+        "font-size: 11px; "
         "color: #ffffff; "
         "border-bottom: 1px solid #444;"
         "}"
     );
     m_mainLayout->addWidget(header);
 
-    // 스크롤 영역
-    m_scrollArea = new QScrollArea(this);
-    m_scrollArea->setWidgetResizable(true);
-    m_scrollArea->setFrameShape(QFrame::NoFrame);
-    m_scrollArea->setStyleSheet(
-        "QScrollArea { border: none; background-color: #252525; }"
-        "QScrollBar:vertical { background: #1e1e1e; width: 8px; }"
-        "QScrollBar::handle:vertical { background: #444; min-height: 20px; border-radius: 4px; }"
-        "QScrollBar::handle:vertical:hover { background: #555; }"
-    );
-
-    m_contentWidget = new QWidget();
+    // 컨텐츠 영역
+    m_contentWidget = new QWidget(this);
     m_contentWidget->setStyleSheet("background-color: #252525;");
-    m_contentLayout = new QVBoxLayout(m_contentWidget);
-    m_contentLayout->setContentsMargins(4, 4, 4, 4);
-    m_contentLayout->setSpacing(3);
-    m_contentLayout->addStretch();
+    m_gridLayout = new QGridLayout(m_contentWidget);
+    m_gridLayout->setContentsMargins(4, 4, 4, 4);
+    m_gridLayout->setHorizontalSpacing(6);
+    m_gridLayout->setVerticalSpacing(3);
 
-    m_scrollArea->setWidget(m_contentWidget);
-    m_mainLayout->addWidget(m_scrollArea);
+    m_mainLayout->addWidget(m_contentWidget);
+    m_mainLayout->addStretch();
 }
 
 void AxisStatusPanel::setAxisModel(AxisConfigModel *model)
 {
     m_axisModel = model;
-    
-    // 기존 위젯 제거
-    for (auto *widget : m_axisWidgets.values()) {
-        m_contentLayout->removeWidget(widget);
-        widget->deleteLater();
+    rebuildAxisWidgets();
+}
+
+void AxisStatusPanel::rebuildAxisWidgets()
+{
+    // 기존 위젯 모두 제거
+    m_axisLabels.clear();
+    QLayoutItem *item;
+    while ((item = m_gridLayout->takeAt(0)) != nullptr) {
+        if (item->widget()) {
+            item->widget()->deleteLater();
+        }
+        delete item;
     }
-    m_axisWidgets.clear();
 
-    if (!m_axisModel) return;
+    if (!m_axisModel || m_axisModel->count() == 0) return;
 
-    // 각 축별 위젯 생성
+    // 컬럼 헤더: 축 | 위치 | 토크
+    auto makeHeader = [this](const QString &text) {
+        auto *lbl = new QLabel(text, m_contentWidget);
+        lbl->setStyleSheet(
+            "QLabel { color: #999999; font-size: 9px; background-color: transparent; padding: 1px 0px; }"
+        );
+        return lbl;
+    };
+
+    m_gridLayout->addWidget(makeHeader("축"), 0, 0);
+    m_gridLayout->addWidget(makeHeader("위치"), 0, 1);
+    m_gridLayout->addWidget(makeHeader("토크"), 0, 2);
+
+    // 구분선
+    auto *headerLine = new QWidget(m_contentWidget);
+    headerLine->setFixedHeight(1);
+    headerLine->setStyleSheet("background-color: #444;");
+    m_gridLayout->addWidget(headerLine, 1, 0, 1, 3);
+
+    // 각 축별 행 생성
     for (int i = 0; i < m_axisModel->count(); ++i) {
         const auto &axis = m_axisModel->getAxis(i);
         int axisNumber = axis.axisNumber;
+        int row = i + 2; // 헤더 + 구분선 이후
 
-        // 축 프레임
-        auto *axisFrame = new QFrame(m_contentWidget);
-        axisFrame->setStyleSheet(
-            "QFrame#axisFrame { "
-            "background-color: #2a2a2a; "
-            "border: 1px solid #555; "
-            "border-radius: 4px; "
-            "padding: 6px 8px; "
-            "}"
-        );
-        axisFrame->setObjectName("axisFrame");
-        axisFrame->setFixedHeight(32);
-
-        auto *axisLayout = new QHBoxLayout(axisFrame);
-        axisLayout->setContentsMargins(6, 4, 6, 4);
-        axisLayout->setSpacing(12);
-
-        // 축 이름 (컴팩트하게)
-        auto *axisNameLabel = new QLabel(
+        // 축 이름
+        auto *nameLabel = new QLabel(
             QString("#%1 %2").arg(axisNumber).arg(axis.axisName),
-            axisFrame
+            m_contentWidget
         );
-        axisNameLabel->setText(QString("#%1 %2").arg(axisNumber).arg(axis.axisName)); // 명시적으로 텍스트 설정
-        axisNameLabel->setStyleSheet(
-            "QLabel { "
-            "font-weight: bold; "
-            "font-size: 13px; "
-            "color: #ffffff; "
-            "background-color: transparent; "
-            "min-width: 70px; "
-            "max-width: 70px;"
-            "}"
+        nameLabel->setStyleSheet(
+            "QLabel { font-weight: bold; font-size: 10px; color: #ffffff; background-color: transparent; padding: 2px 0px; }"
         );
-        axisLayout->addWidget(axisNameLabel);
+        m_gridLayout->addWidget(nameLabel, row, 0);
 
-        // 구분선
-        auto *sep1 = new QLabel("|", axisFrame);
-        sep1->setText("|"); // 명시적으로 텍스트 설정
-        sep1->setStyleSheet("QLabel { color: #888888; padding: 0 4px; background-color: transparent; font-size: 12px; }");
-        axisLayout->addWidget(sep1);
+        // 위치 값
+        auto *posValue = new QLabel("-", m_contentWidget);
+        posValue->setStyleSheet(
+            "QLabel { color: #4CAF50; font-family: 'Consolas','Courier New',monospace; font-size: 10px; "
+            "background-color: transparent; font-weight: bold; padding: 2px 0px; }"
+        );
+        m_gridLayout->addWidget(posValue, row, 1);
 
-        // 상태
-        auto *statusLabel = new QLabel("상태:", axisFrame);
-        statusLabel->setText("상태:"); // 명시적으로 텍스트 설정
-        statusLabel->setStyleSheet("QLabel { color: #cccccc; font-size: 12px; min-width: 35px; background-color: transparent; }");
-        auto *statusValue = new QLabel("-", axisFrame);
-        statusValue->setObjectName(QString("status_%1").arg(axisNumber));
-        statusValue->setText("-"); // 명시적으로 텍스트 설정
-        statusValue->setStyleSheet("QLabel { color: #dddddd; font-size: 12px; min-width: 55px; background-color: transparent; font-weight: bold; }");
-        axisLayout->addWidget(statusLabel);
-        axisLayout->addWidget(statusValue);
+        // 토크 값
+        auto *torqueValue = new QLabel("-", m_contentWidget);
+        torqueValue->setStyleSheet(
+            "QLabel { color: #2196F3; font-family: 'Consolas','Courier New',monospace; font-size: 10px; "
+            "background-color: transparent; font-weight: bold; padding: 2px 0px; }"
+        );
+        m_gridLayout->addWidget(torqueValue, row, 2);
 
-        // 구분선
-        auto *sep2 = new QLabel("|", axisFrame);
-        sep2->setText("|"); // 명시적으로 텍스트 설정
-        sep2->setStyleSheet("QLabel { color: #888888; padding: 0 4px; background-color: transparent; font-size: 12px; }");
-        axisLayout->addWidget(sep2);
-
-        // 위치
-        auto *positionLabel = new QLabel("위치:", axisFrame);
-        positionLabel->setText("위치:"); // 명시적으로 텍스트 설정
-        positionLabel->setStyleSheet("QLabel { color: #cccccc; font-size: 12px; min-width: 35px; background-color: transparent; }");
-        auto *positionValue = new QLabel("-", axisFrame);
-        positionValue->setObjectName(QString("position_%1").arg(axisNumber));
-        positionValue->setText("-"); // 명시적으로 텍스트 설정
-        positionValue->setStyleSheet("QLabel { color: #4CAF50; font-family: 'Consolas', 'Courier New', monospace; font-size: 12px; min-width: 65px; background-color: transparent; font-weight: bold; }");
-        axisLayout->addWidget(positionLabel);
-        axisLayout->addWidget(positionValue);
-
-        // 구분선
-        auto *sep3 = new QLabel("|", axisFrame);
-        sep3->setText("|"); // 명시적으로 텍스트 설정
-        sep3->setStyleSheet("QLabel { color: #888888; padding: 0 4px; background-color: transparent; font-size: 12px; }");
-        axisLayout->addWidget(sep3);
-
-        // 토크
-        auto *torqueLabel = new QLabel("토크:", axisFrame);
-        torqueLabel->setText("토크:"); // 명시적으로 텍스트 설정
-        torqueLabel->setStyleSheet("QLabel { color: #cccccc; font-size: 12px; min-width: 35px; background-color: transparent; }");
-        auto *torqueValue = new QLabel("-", axisFrame);
-        torqueValue->setObjectName(QString("torque_%1").arg(axisNumber));
-        torqueValue->setText("-"); // 명시적으로 텍스트 설정
-        torqueValue->setStyleSheet("QLabel { color: #2196F3; font-family: 'Consolas', 'Courier New', monospace; font-size: 12px; min-width: 55px; background-color: transparent; font-weight: bold; }");
-        axisLayout->addWidget(torqueLabel);
-        axisLayout->addWidget(torqueValue);
-
-        axisLayout->addStretch();
-        m_contentLayout->insertWidget(m_contentLayout->count() - 1, axisFrame);
-        m_axisWidgets[axisNumber] = axisFrame;
+        m_axisLabels[axisNumber] = { posValue, torqueValue };
 
         // 초기 상태 표시
         if (m_motorStates.contains(axisNumber)) {
             updateAxisDisplay(axisNumber);
         }
     }
+
+    // 컬럼 stretch
+    m_gridLayout->setColumnStretch(0, 2);
+    m_gridLayout->setColumnStretch(1, 2);
+    m_gridLayout->setColumnStretch(2, 2);
 }
 
 void AxisStatusPanel::updateMotorState(int axisNumber, const MotorState &state)
@@ -181,93 +143,49 @@ void AxisStatusPanel::updateMotorState(int axisNumber, const MotorState &state)
 void AxisStatusPanel::clearStates()
 {
     m_motorStates.clear();
-    for (auto it = m_axisWidgets.begin(); it != m_axisWidgets.end(); ++it) {
-        updateAxisDisplay(it.key());
-    }
+    updateAllAxisDisplays();
 }
 
 void AxisStatusPanel::updateAxisDisplay(int axisNumber)
 {
-    if (!m_axisWidgets.contains(axisNumber)) return;
+    if (!m_axisLabels.contains(axisNumber)) return;
 
-    auto *frame = m_axisWidgets[axisNumber];
-    auto *statusLabel = frame->findChild<QLabel*>(QString("status_%1").arg(axisNumber));
-    auto *positionLabel = frame->findChild<QLabel*>(QString("position_%1").arg(axisNumber));
-    auto *torqueLabel = frame->findChild<QLabel*>(QString("torque_%1").arg(axisNumber));
-
-    if (!statusLabel || !positionLabel || !torqueLabel) return;
+    auto &labels = m_axisLabels[axisNumber];
 
     if (m_motorStates.contains(axisNumber)) {
         const auto &state = m_motorStates[axisNumber];
-        
-        // 상태 업데이트
-        QString statusText = getStatusText(state);
-        QString statusColor = getStatusColor(state);
-        statusLabel->setText(statusText);
-        statusLabel->setStyleSheet(QString("QLabel { color: %1; font-weight: bold; font-size: 12px; background-color: transparent; min-width: 55px; }").arg(statusColor));
 
-        // 위치 업데이트
-        positionLabel->setText(QString("%1°").arg(state.currentPosition, 0, 'f', 2));
-        positionLabel->setStyleSheet("QLabel { color: #4CAF50; font-family: 'Consolas', 'Courier New', monospace; font-size: 12px; background-color: transparent; min-width: 65px; font-weight: bold; }");
+        labels.posValue->setText(QString("%1°").arg(state.currentPosition, 0, 'f', 2));
+        labels.posValue->setStyleSheet(
+            "QLabel { color: #4CAF50; font-family: 'Consolas','Courier New',monospace; font-size: 10px; "
+            "background-color: transparent; font-weight: bold; padding: 2px 0px; }"
+        );
 
-        // 토크 업데이트
-        torqueLabel->setText(QString("%1 Nm").arg(state.currentTorque, 0, 'f', 2));
-        torqueLabel->setStyleSheet("QLabel { color: #2196F3; font-family: 'Consolas', 'Courier New', monospace; font-size: 12px; background-color: transparent; min-width: 55px; font-weight: bold; }");
+        labels.torqueValue->setText(QString("%1Nm").arg(state.currentTorque, 0, 'f', 2));
+        labels.torqueValue->setStyleSheet(
+            "QLabel { color: #2196F3; font-family: 'Consolas','Courier New',monospace; font-size: 10px; "
+            "background-color: transparent; font-weight: bold; padding: 2px 0px; }"
+        );
     } else {
-        // 데이터 없음
-        statusLabel->setText("-");
-        statusLabel->setStyleSheet("QLabel { color: #888888; font-size: 12px; background-color: transparent; min-width: 55px; }");
-        positionLabel->setText("-");
-        positionLabel->setStyleSheet("QLabel { color: #888888; font-size: 12px; background-color: transparent; min-width: 65px; }");
-        torqueLabel->setText("-");
-        torqueLabel->setStyleSheet("QLabel { color: #888888; font-size: 12px; background-color: transparent; min-width: 55px; }");
+        labels.posValue->setText("-");
+        labels.posValue->setStyleSheet(
+            "QLabel { color: #888888; font-size: 10px; background-color: transparent; padding: 2px 0px; }"
+        );
+        labels.torqueValue->setText("-");
+        labels.torqueValue->setStyleSheet(
+            "QLabel { color: #888888; font-size: 10px; background-color: transparent; padding: 2px 0px; }"
+        );
     }
 }
 
-QString AxisStatusPanel::getStatusText(const MotorState &state) const
+void AxisStatusPanel::updateAllAxisDisplays()
 {
-    if (!state.enabled) {
-        return "비활성";
-    }
-    if (state.isMoving) {
-        return "이동중";
-    }
-    switch (state.controlMode) {
-    case ControlMode::Position:
-        return "위치";
-    case ControlMode::Velocity:
-        return "속도";
-    case ControlMode::Torque:
-        return "토크";
-    case ControlMode::Initialization:
-        return "초기화";
-    case ControlMode::Idle:
-        return "대기";
-    default:
-        return "알 수 없음";
+    for (auto it = m_axisLabels.begin(); it != m_axisLabels.end(); ++it) {
+        updateAxisDisplay(it.key());
     }
 }
 
-QString AxisStatusPanel::getStatusColor(const MotorState &state) const
+void AxisStatusPanel::onUpdateTimer()
 {
-    if (!state.enabled) {
-        return "#888";
-    }
-    if (state.isMoving) {
-        return "#FFC107";
-    }
-    switch (state.controlMode) {
-    case ControlMode::Position:
-        return "#4CAF50";
-    case ControlMode::Velocity:
-        return "#2196F3";
-    case ControlMode::Torque:
-        return "#FF9800";
-    case ControlMode::Initialization:
-        return "#FF5722";
-    case ControlMode::Idle:
-        return "#aaa";
-    default:
-        return "#888";
-    }
+    updateAllAxisDisplays();
 }

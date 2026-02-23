@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QSpinBox>
 #include <QFormLayout>
+#include <algorithm>
 
 InitializationPage::InitializationPage(EngineClient *engine, QWidget *parent)
     : QWidget(parent)
@@ -178,16 +179,71 @@ void InitializationPage::setupUi()
     );
     rightLayout->addWidget(m_overallProgressBar);
 
-    // 축별 상태 테이블
+    // ─── 초기화 단계 개요 테이블 ───
+    auto *overviewLabel = new QLabel("초기화 단계 개요", this);
+    overviewLabel->setStyleSheet("color: #aaa; font-size: 13px; font-weight: bold; padding: 4px;");
+    rightLayout->addWidget(overviewLabel);
+
+    m_overviewTable = new QTableWidget(this);
+    m_overviewTable->setRowCount(7);
+    m_overviewTable->setColumnCount(1); // 단계 이름만 (축은 동적 추가)
+    m_overviewTable->setHorizontalHeaderLabels({"단계"});
+    m_overviewTable->verticalHeader()->setVisible(false);
+    m_overviewTable->verticalHeader()->setDefaultSectionSize(24);
+    m_overviewTable->horizontalHeader()->setDefaultSectionSize(90);
+    m_overviewTable->horizontalHeader()->setMinimumSectionSize(70);
+    m_overviewTable->horizontalHeader()->setMaximumHeight(28);
+    m_overviewTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_overviewTable->setSelectionMode(QAbstractItemView::NoSelection);
+    m_overviewTable->setMaximumHeight(220);
+
+    QFont overviewFont = m_overviewTable->font();
+    overviewFont.setPointSize(9);
+    m_overviewTable->setFont(overviewFont);
+
+    m_overviewTable->setStyleSheet(
+        "QTableWidget { background: #1a1a2e; color: #ccc; gridline-color: #333; border: 1px solid #444; font-size: 9pt; }"
+        "QTableWidget::item { padding: 2px 4px; }"
+        "QHeaderView::section { background: #2a2a3e; color: #aaa; border: 1px solid #444; padding: 2px 4px; font-size: 9pt; font-weight: bold; }"
+    );
+
+    // 초기 단계 이름 채우기
+    QStringList stepNames = {
+        "1. 통신연결 확인", "2. 모터응답 확인", "3. 브레이크 해제",
+        "4. 센서 확인", "5. 원점이동", "6. 초기위치 이동", "7. READY"
+    };
+    for (int r = 0; r < stepNames.size(); ++r) {
+        auto *item = new QTableWidgetItem(stepNames[r]);
+        item->setForeground(QColor("#bbb"));
+        m_overviewTable->setItem(r, 0, item);
+    }
+    m_overviewTable->setColumnWidth(0, 130);
+
+    rightLayout->addWidget(m_overviewTable);
+
+    // ─── 축별 상태 테이블 ───
+    auto *axisStatusLabel = new QLabel("축별 초기화 상태", this);
+    axisStatusLabel->setStyleSheet("color: #aaa; font-size: 13px; font-weight: bold; padding: 4px;");
+    rightLayout->addWidget(axisStatusLabel);
+
     m_statusTable = new QTableWidget(this);
-    m_statusTable->setColumnCount(5);
-    m_statusTable->setHorizontalHeaderLabels({"축", "단계", "진행률", "상태", "비고"});
+    m_statusTable->setColumnCount(6);
+    m_statusTable->setHorizontalHeaderLabels({"축", "초기화순서", "단계", "진행률", "상태", "비고"});
     m_statusTable->horizontalHeader()->setStretchLastSection(true);
     m_statusTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_statusTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_statusTable->verticalHeader()->setDefaultSectionSize(24);
+    m_statusTable->verticalHeader()->setVisible(false);
+    m_statusTable->horizontalHeader()->setMaximumHeight(28);
+
+    QFont statusFont = m_statusTable->font();
+    statusFont.setPointSize(9);
+    m_statusTable->setFont(statusFont);
+
     m_statusTable->setStyleSheet(
-        "QTableWidget { background: #252525; color: #ccc; gridline-color: #333; border: 1px solid #444; }"
-        "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 4px; }"
+        "QTableWidget { background: #252525; color: #ccc; gridline-color: #333; border: 1px solid #444; font-size: 9pt; }"
+        "QTableWidget::item { padding: 2px 4px; }"
+        "QHeaderView::section { background: #333; color: #aaa; border: 1px solid #444; padding: 2px 4px; font-size: 9pt; font-weight: bold; }"
     );
     rightLayout->addWidget(m_statusTable);
 
@@ -216,13 +272,29 @@ void InitializationPage::refreshAxisList()
     m_initStates.clear();
     if (!m_model) return;
 
+    // initOrder 기준으로 정렬할 인덱스 목록 생성
+    QVector<int> sortedIndices;
     for (int i = 0; i < m_model->count(); ++i) {
-        const auto &axis = m_model->getAxis(i);
-        m_sequenceList->addItem(QString("[%1] %2").arg(axis.axisNumber).arg(axis.axisName));
+        sortedIndices.append(i);
+    }
+    std::sort(sortedIndices.begin(), sortedIndices.end(), [this](int a, int b) {
+        return m_model->getAxis(a).initOrder < m_model->getAxis(b).initOrder;
+    });
+
+    for (int idx : sortedIndices) {
+        const auto &axis = m_model->getAxis(idx);
+        auto *listItem = new QListWidgetItem(QString("[순서:%1] [축%2] %3")
+            .arg(axis.initOrder)
+            .arg(axis.axisNumber)
+            .arg(axis.axisName));
+        listItem->setData(Qt::UserRole, axis.axisNumber); // 축 번호를 데이터로 저장
+        m_sequenceList->addItem(listItem);
 
         AxisInitState state;
         state.axisNumber = axis.axisNumber;
         state.axisName = axis.axisName;
+        state.initOrder = axis.initOrder;
+        state.sensorEnabled = axis.sensorEnabled;
         state.totalSteps = 7;  // 7단계 프로세스
         m_initStates[axis.axisNumber] = state;
     }
@@ -290,22 +362,32 @@ void InitializationPage::updateProgressDisplay()
     int completedCount = 0;
     double totalProgress = 0;
 
-    for (auto it = m_initStates.constBegin(); it != m_initStates.constEnd(); ++it) {
-        const auto &state = it.value();
+    // initOrder 순으로 정렬
+    QList<int> axisKeys = m_initStates.keys();
+    std::sort(axisKeys.begin(), axisKeys.end(), [this](int a, int b) {
+        return m_initStates[a].initOrder < m_initStates[b].initOrder;
+    });
+
+    for (int axisNum : axisKeys) {
+        const auto &state = m_initStates[axisNum];
         int row = m_statusTable->rowCount();
         m_statusTable->insertRow(row);
 
         m_statusTable->setItem(row, 0, new QTableWidgetItem(QString("[%1] %2").arg(state.axisNumber).arg(state.axisName)));
-        
-        // 단계 표시: 단계 번호 또는 단계 이름
+        m_statusTable->setItem(row, 1, new QTableWidgetItem(QString::number(state.initOrder)));
+
+        // 단계 표시: 통신확인+모터응답 동시 진행 표시
         QString stepText;
-        if (!state.currentStepName.isEmpty()) {
-            stepText = QString("%1 (%2/%3)").arg(state.currentStepName).arg(state.currentStep).arg(state.totalSteps);
+        int curStep = state.currentStep;
+        if (curStep == static_cast<int>(InitStep::CommunicationCheck) && state.progress > 0 && !state.completed) {
+            stepText = QString("통신+모터응답 (동시) (%1/%2)").arg(curStep).arg(state.totalSteps);
+        } else if (!state.currentStepName.isEmpty()) {
+            stepText = QString("%1 (%2/%3)").arg(state.currentStepName).arg(curStep).arg(state.totalSteps);
         } else {
-            stepText = QString("%1/%2").arg(state.currentStep).arg(state.totalSteps);
+            stepText = QString("%1/%2").arg(curStep).arg(state.totalSteps);
         }
-        m_statusTable->setItem(row, 1, new QTableWidgetItem(stepText));
-        m_statusTable->setItem(row, 2, new QTableWidgetItem(QString("%1%").arg(state.progress, 0, 'f', 1)));
+        m_statusTable->setItem(row, 2, new QTableWidgetItem(stepText));
+        m_statusTable->setItem(row, 3, new QTableWidgetItem(QString("%1%").arg(state.progress, 0, 'f', 1)));
 
         QString statusText;
         QColor rowColor;
@@ -323,8 +405,8 @@ void InitializationPage::updateProgressDisplay()
             statusText = "대기";
             rowColor = QColor(128, 128, 128, 20);
         }
-        m_statusTable->setItem(row, 3, new QTableWidgetItem(statusText));
-        m_statusTable->setItem(row, 4, new QTableWidgetItem(state.failed ? state.failReason : ""));
+        m_statusTable->setItem(row, 4, new QTableWidgetItem(statusText));
+        m_statusTable->setItem(row, 5, new QTableWidgetItem(state.failed ? state.failReason : ""));
 
         for (int c = 0; c < m_statusTable->columnCount(); ++c) {
             if (auto *item = m_statusTable->item(row, c))
@@ -342,6 +424,142 @@ void InitializationPage::updateProgressDisplay()
                                        .arg(overall, 0, 'f', 1)
                                        .arg(completedCount)
                                        .arg(axisCount));
+
+    // 개요 테이블 업데이트
+    updateOverviewDisplay();
+}
+
+void InitializationPage::updateOverviewDisplay()
+{
+    if (!m_overviewTable || m_initStates.isEmpty()) return;
+
+    // initOrder 순으로 정렬된 축 목록
+    QList<int> axisNumbers = m_initStates.keys();
+    std::sort(axisNumbers.begin(), axisNumbers.end(), [this](int a, int b) {
+        return m_initStates[a].initOrder < m_initStates[b].initOrder;
+    });
+
+    int axisCount = axisNumbers.size();
+    m_overviewTable->setColumnCount(1 + axisCount);
+
+    QStringList headers;
+    headers << "단계";
+    for (int axisNum : axisNumbers) {
+        const auto &state = m_initStates[axisNum];
+        headers << QString("%1\n(순서:%2)").arg(state.axisName).arg(state.initOrder);
+    }
+    m_overviewTable->setHorizontalHeaderLabels(headers);
+    m_overviewTable->setColumnWidth(0, 130);
+    for (int c = 1; c <= axisCount; ++c) {
+        m_overviewTable->setColumnWidth(c, 80);
+    }
+
+    // 7개 초기화 단계 정의
+    struct StepDef {
+        InitStep step;
+        QString name;
+    };
+    QList<StepDef> stepDefs = {
+        {InitStep::CommunicationCheck, "1. 통신연결 확인"},
+        {InitStep::MotorResponseCheck, "2. 모터응답 확인"},
+        {InitStep::BrakeRelease,       "3. 브레이크 해제"},
+        {InitStep::SensorCheck,        "4. 센서 확인"},
+        {InitStep::Homing,             "5. 원점이동"},
+        {InitStep::MoveToInitial,      "6. 초기위치 이동"},
+        {InitStep::Ready,              "7. READY"}
+    };
+
+    m_overviewTable->setRowCount(stepDefs.size());
+
+    for (int row = 0; row < stepDefs.size(); ++row) {
+        const auto &sd = stepDefs[row];
+        int sdNum = static_cast<int>(sd.step);
+
+        // 첫 번째 열: 단계 이름
+        auto *nameItem = new QTableWidgetItem(sd.name);
+        nameItem->setForeground(QColor("#bbb"));
+        nameItem->setBackground(QColor(26, 26, 46));
+        m_overviewTable->setItem(row, 0, nameItem);
+
+        // 각 축의 해당 단계 상태
+        for (int col = 0; col < axisCount; ++col) {
+            int axisNum = axisNumbers[col];
+            const auto &state = m_initStates[axisNum];
+            int curStepNum = state.currentStep;
+
+            QString statusText;
+            QColor bgColor;
+            QColor textColor;
+
+            // 센서 미사용 시 센서확인/원점이동 건너뜀
+            bool isSkipped = (!state.sensorEnabled &&
+                              (sd.step == InitStep::SensorCheck || sd.step == InitStep::Homing));
+
+            if (state.completed) {
+                if (isSkipped) {
+                    statusText = "-";
+                    bgColor = QColor(40, 40, 50);
+                    textColor = QColor(80, 80, 100);
+                } else {
+                    statusText = QString::fromUtf8("✓");
+                    bgColor = QColor(76, 175, 80, 50);
+                    textColor = QColor(76, 175, 80);
+                }
+            } else if (isSkipped) {
+                statusText = "-";
+                bgColor = QColor(40, 40, 50);
+                textColor = QColor(80, 80, 100);
+            } else if (state.failed && curStepNum == sdNum) {
+                statusText = QString::fromUtf8("✗");
+                bgColor = QColor(244, 67, 54, 50);
+                textColor = QColor(244, 67, 54);
+            } else {
+                // 통신확인 + 모터응답확인은 동시 진행
+                bool isParallelStep = (sd.step == InitStep::CommunicationCheck ||
+                                       sd.step == InitStep::MotorResponseCheck);
+
+                if (isParallelStep) {
+                    // 두 단계가 동시 진행: BrakeRelease 이상이면 완료, CommunicationCheck 진행 중이면 둘 다 진행중
+                    if (curStepNum >= static_cast<int>(InitStep::BrakeRelease)) {
+                        statusText = QString::fromUtf8("✓");
+                        bgColor = QColor(76, 175, 80, 50);
+                        textColor = QColor(76, 175, 80);
+                    } else if (curStepNum >= static_cast<int>(InitStep::CommunicationCheck) && state.progress > 0) {
+                        statusText = QString::fromUtf8("◉");
+                        bgColor = QColor(33, 150, 243, 50);
+                        textColor = QColor(33, 150, 243);
+                    } else {
+                        statusText = QString::fromUtf8("○");
+                        bgColor = QColor(40, 40, 50);
+                        textColor = QColor(100, 100, 120);
+                    }
+                } else {
+                    if (curStepNum > sdNum) {
+                        statusText = QString::fromUtf8("✓");
+                        bgColor = QColor(76, 175, 80, 50);
+                        textColor = QColor(76, 175, 80);
+                    } else if (curStepNum == sdNum && state.progress > 0) {
+                        statusText = QString::fromUtf8("◉");
+                        bgColor = QColor(33, 150, 243, 50);
+                        textColor = QColor(33, 150, 243);
+                    } else {
+                        statusText = QString::fromUtf8("○");
+                        bgColor = QColor(40, 40, 50);
+                        textColor = QColor(100, 100, 120);
+                    }
+                }
+            }
+
+            auto *item = new QTableWidgetItem(statusText);
+            item->setBackground(bgColor);
+            item->setForeground(textColor);
+            item->setTextAlignment(Qt::AlignCenter);
+            QFont f = item->font();
+            f.setPointSize(11);
+            item->setFont(f);
+            m_overviewTable->setItem(row, 1 + col, item);
+        }
+    }
 }
 
 void InitializationPage::onInitAll()
@@ -354,13 +572,8 @@ void InitializationPage::onInitAll()
     // 시퀀스 순서대로 초기화
     QJsonArray sequence;
     for (int i = 0; i < m_sequenceList->count(); ++i) {
-        QString text = m_sequenceList->item(i)->text();
-        int start = text.indexOf('[') + 1;
-        int end = text.indexOf(']');
-        if (start > 0 && end > start) {
-            int axisNum = text.mid(start, end - start).toInt();
-            sequence.append(axisNum);
-        }
+        int axisNum = m_sequenceList->item(i)->data(Qt::UserRole).toInt();
+        sequence.append(axisNum);
     }
 
     if (sequence.isEmpty()) {
@@ -407,10 +620,7 @@ void InitializationPage::onInitSelected()
     auto *item = m_sequenceList->currentItem();
     if (!item) return;
 
-    QString text = item->text();
-    int start = text.indexOf('[') + 1;
-    int end = text.indexOf(']');
-    int axisNum = text.mid(start, end - start).toInt();
+    int axisNum = item->data(Qt::UserRole).toInt();
 
     if (m_initStates.contains(axisNum)) {
         m_initStates[axisNum].completed = false;
@@ -434,10 +644,7 @@ void InitializationPage::onHomeReturn()
     auto *item = m_sequenceList->currentItem();
     if (!item) return;
 
-    QString text = item->text();
-    int start = text.indexOf('[') + 1;
-    int end = text.indexOf(']');
-    int axisNum = text.mid(start, end - start).toInt();
+    int axisNum = item->data(Qt::UserRole).toInt();
 
     m_logTextEdit->append(QString("축 %1 원점 복귀 명령 전송").arg(axisNum));
     m_engine->homeReturn(axisNum);
@@ -449,10 +656,7 @@ void InitializationPage::onLimitSearch()
     auto *item = m_sequenceList->currentItem();
     if (!item) return;
 
-    QString text = item->text();
-    int start = text.indexOf('[') + 1;
-    int end = text.indexOf(']');
-    int axisNum = text.mid(start, end - start).toInt();
+    int axisNum = item->data(Qt::UserRole).toInt();
 
     ProtocolMessage msg;
     msg.type = MessageType::CMD_LIMIT_SEARCH;

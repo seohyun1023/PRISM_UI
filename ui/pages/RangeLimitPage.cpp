@@ -427,6 +427,22 @@ RangeLimitPage::RangeLimitPage(EngineClient *engine, QWidget *parent)
 void RangeLimitPage::setAxisModel(AxisConfigModel *model)
 {
     m_model = model;
+
+    // 모든 축에 대해 모터 상태 초기화 (토크 등 전체 축 데이터 업데이트를 위해)
+    if (m_model) {
+        for (int i = 0; i < m_model->count(); ++i) {
+            const auto &axis = m_model->getAxis(i);
+            if (!m_motorStates.contains(axis.axisNumber)) {
+                MotorState state;
+                state.axisNumber = axis.axisNumber;
+                state.currentPosition = axis.initialPosition;
+                state.currentVelocity = 0.0;
+                state.currentTorque = 0.0;
+                m_motorStates[axis.axisNumber] = state;
+            }
+        }
+    }
+
     refreshTable();
 }
 
@@ -789,18 +805,8 @@ void RangeLimitPage::setupUi()
     m_applyBtn->setMinimumHeight(40);
     connect(m_applyBtn, &QPushButton::clicked, this, &RangeLimitPage::onApplyRange);
 
-    m_sendBtn = new QPushButton("▶ 엔진 전송", this);
-    m_sendBtn->setStyleSheet(
-        "QPushButton { background: #E65100; color: white; font-weight: bold; "
-        "  padding: 10px 20px; border-radius: 6px; font-size: 13px; border: none; }"
-        "QPushButton:hover { background: #F57C00; }"
-    );
-    m_sendBtn->setMinimumHeight(40);
-    connect(m_sendBtn, &QPushButton::clicked, this, &RangeLimitPage::onSendRange);
-
     actionLayout->addStretch();
     actionLayout->addWidget(m_applyBtn);
-    actionLayout->addWidget(m_sendBtn);
     rightLayout->addLayout(actionLayout);
 
     rightLayout->addStretch();
@@ -1108,15 +1114,14 @@ void RangeLimitPage::onApplyRange()
             m_model->updateAxis(i, axis);
             refreshTable();
             emit rangeConfigured(m_selectedAxis);
+
+            // 엔진 연결 시 자동 전송
+            if (m_engine) {
+                m_engine->setRange(m_selectedAxis, m_limitMinSpin->value(), m_limitMaxSpin->value());
+            }
             break;
         }
     }
-}
-
-void RangeLimitPage::onSendRange()
-{
-    if (!m_engine || m_selectedAxis < 0) return;
-    m_engine->setRange(m_selectedAxis, m_limitMinSpin->value(), m_limitMaxSpin->value());
 }
 
 void RangeLimitPage::onJogCW()
@@ -1146,6 +1151,7 @@ void RangeLimitPage::onJogCW()
     state.currentVelocity = velocity;
     state.isMoving = true;
     updatePositionDisplay(m_selectedAxis);
+    emit motorStateChanged(m_selectedAxis, state);
     
     m_jogSimulationTimer->start();
 }
@@ -1177,6 +1183,7 @@ void RangeLimitPage::onJogCCW()
     state.currentVelocity = velocity;
     state.isMoving = true;
     updatePositionDisplay(m_selectedAxis);
+    emit motorStateChanged(m_selectedAxis, state);
     
     m_jogSimulationTimer->start();
 }
@@ -1193,7 +1200,9 @@ void RangeLimitPage::onJogStop()
     // 속도를 0으로 설정
     if (m_motorStates.contains(m_selectedAxis)) {
         m_motorStates[m_selectedAxis].currentVelocity = 0.0;
+        m_motorStates[m_selectedAxis].isMoving = false;
         updatePositionDisplay(m_selectedAxis);
+        emit motorStateChanged(m_selectedAxis, m_motorStates[m_selectedAxis]);
     }
 }
 
@@ -1210,7 +1219,9 @@ void RangeLimitPage::onJogCWReleased()
         // 속도를 0으로 설정
         if (m_motorStates.contains(m_selectedAxis)) {
             m_motorStates[m_selectedAxis].currentVelocity = 0.0;
+            m_motorStates[m_selectedAxis].isMoving = false;
             updatePositionDisplay(m_selectedAxis);
+            emit motorStateChanged(m_selectedAxis, m_motorStates[m_selectedAxis]);
         }
     }
 }
@@ -1228,7 +1239,9 @@ void RangeLimitPage::onJogCCWReleased()
         // 속도를 0으로 설정
         if (m_motorStates.contains(m_selectedAxis)) {
             m_motorStates[m_selectedAxis].currentVelocity = 0.0;
+            m_motorStates[m_selectedAxis].isMoving = false;
             updatePositionDisplay(m_selectedAxis);
+            emit motorStateChanged(m_selectedAxis, m_motorStates[m_selectedAxis]);
         }
     }
 }
@@ -1318,6 +1331,7 @@ void RangeLimitPage::onJogSimulationTimer()
     
     m_lastJogUpdateTime = currentTime;
     updatePositionDisplay(m_selectedAxis);
+    emit motorStateChanged(m_selectedAxis, state);
 }
 
 void RangeLimitPage::onMockTorqueTimer()
@@ -1325,37 +1339,50 @@ void RangeLimitPage::onMockTorqueTimer()
     // Mock 토크 데이터 생성: 기본 사인파 + 노이즈 + 조그 시 추가 토크
     m_mockTorquePhase += 0.05;
 
-    // 기본 사인파 (느린 진동)
-    double baseTorque = 0.8 * qSin(m_mockTorquePhase * 0.7);
+    // 전체 축에 대해 토크 값 생성 및 업데이트
+    for (auto it = m_motorStates.begin(); it != m_motorStates.end(); ++it) {
+        int axisNum = it.key();
+        MotorState &state = it.value();
 
-    // 고주파 노이즈
-    double noise = 0.15 * qSin(m_mockTorquePhase * 5.3)
-                 + 0.08 * qSin(m_mockTorquePhase * 13.7);
+        // 축별로 다른 위상 오프셋을 주어 각 축마다 다른 토크 패턴 생성
+        double phaseOffset = axisNum * 1.7;
 
-    // 랜덤 스파이크 (가끔)
-    double spike = 0.0;
-    int rnd = static_cast<int>(m_mockTorquePhase * 1000) % 100;
-    if (rnd < 3) {
-        spike = (rnd % 2 == 0 ? 1.0 : -1.0) * 0.5;
+        // 기본 사인파 (느린 진동)
+        double baseTorque = 0.8 * qSin((m_mockTorquePhase + phaseOffset) * 0.7);
+
+        // 고주파 노이즈
+        double noise = 0.15 * qSin((m_mockTorquePhase + phaseOffset) * 5.3)
+                     + 0.08 * qSin((m_mockTorquePhase + phaseOffset) * 13.7);
+
+        // 랜덤 스파이크 (가끔)
+        double spike = 0.0;
+        int rnd = static_cast<int>((m_mockTorquePhase + phaseOffset) * 1000) % 100;
+        if (rnd < 3) {
+            spike = (rnd % 2 == 0 ? 1.0 : -1.0) * 0.5;
+        }
+
+        // 조그 운전 시 부하 토크 추가 (현재 선택된 축에만 적용)
+        double jogTorque = 0.0;
+        if (axisNum == m_selectedAxis) {
+            if (m_currentJogDirection == JogDirection::CW) {
+                jogTorque = 1.5 + 0.3 * qSin(m_mockTorquePhase * 3.0);
+            } else if (m_currentJogDirection == JogDirection::CCW) {
+                jogTorque = -1.5 - 0.3 * qSin(m_mockTorquePhase * 3.0);
+            }
+        }
+
+        double totalTorque = baseTorque + noise + spike + jogTorque;
+
+        // 축의 motorState에 토크값 반영
+        state.currentTorque = totalTorque;
+        emit motorStateChanged(axisNum, state);
     }
 
-    // 조그 운전 시 부하 토크 추가
-    double jogTorque = 0.0;
-    if (m_currentJogDirection == JogDirection::CW) {
-        jogTorque = 1.5 + 0.3 * qSin(m_mockTorquePhase * 3.0);
-    } else if (m_currentJogDirection == JogDirection::CCW) {
-        jogTorque = -1.5 - 0.3 * qSin(m_mockTorquePhase * 3.0);
-    }
-
-    double totalTorque = baseTorque + noise + spike + jogTorque;
-
-    // 토크 그래프에 값 추가
-    m_torqueGraph->addTorqueValue(totalTorque);
-
-    // 선택된 축의 motorState 에도 토크값 반영
+    // 선택된 축의 토크 그래프 및 라벨 업데이트
     if (m_selectedAxis >= 0 && m_motorStates.contains(m_selectedAxis)) {
-        m_motorStates[m_selectedAxis].currentTorque = totalTorque;
-        m_currentTorqueLabel->setText(QString::number(totalTorque, 'f', 3) + " Nm");
+        double selectedTorque = m_motorStates[m_selectedAxis].currentTorque;
+        m_torqueGraph->addTorqueValue(selectedTorque);
+        m_currentTorqueLabel->setText(QString::number(selectedTorque, 'f', 3) + " Nm");
         
         // 토크 체크
         checkLimitAndTorque(m_selectedAxis);

@@ -46,6 +46,8 @@ set(COMMON_UI_SOURCES
     ui/common/LogErrorPanel.cpp
     ui/common/AxisStatusPanel.h
     ui/common/AxisStatusPanel.cpp
+    ui/widgets/XTouchExtenderWidget.h
+    ui/widgets/XTouchExtenderWidget.cpp
 )
 
 # Page UI elements

@@ -122,6 +122,14 @@ private:
     QMap<int, double> m_simInitProgress;  // 각 축의 현재 진행률
     QMap<int, InitOptions> m_simInitOptions;  // 각 축의 초기화 옵션
     QMap<int, bool> m_simInitSensorEnabled;  // 각 축의 센서 사용 여부
+    QMap<int, int> m_simInitOrder;            // 각 축의 초기화 순서 (initOrder)
+    
+    // MoveToInitial 단계 이동 추적용
+    QMap<int, double> m_simMoveStartPos;      // 이동 시작 위치
+    QMap<int, double> m_simMoveTargetPos;     // 이동 목표 위치 (초기 위치)
+    QMap<int, qint64> m_simMoveStartTime;     // 이동 시작 시간 (ms)
+    QMap<int, bool> m_simMoveCommandSent;     // moveAbsolute 명령 전송 여부
+    static constexpr double INIT_MOVE_DURATION_SEC = 5.0;  // 초기화 이동 소요 시간 (초)
     // ============================================
 
     QLocalSocket *m_socket;

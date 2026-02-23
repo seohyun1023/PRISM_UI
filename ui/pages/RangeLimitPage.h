@@ -91,6 +91,7 @@ public:
 
 signals:
     void rangeConfigured(int axisNumber);
+    void motorStateChanged(int axisNumber, const MotorState &state);
 
 private slots:
     void onAxisSelected(int row, int col);
@@ -102,7 +103,6 @@ private slots:
     void onSaveLimitMin();
     void onSaveLimitMax();
     void onApplyRange();
-    void onSendRange();
     void onJogCW();
     void onJogCCW();
     void onJogStop();
@@ -145,7 +145,6 @@ private:
     QPushButton *m_saveLimitMaxBtn;    // 리미트 Max 저장 버튼
     QPushButton *m_saveInitPosBtn;      // 초기위치 저장 버튼
     QPushButton *m_applyBtn;
-    QPushButton *m_sendBtn;
 
     // 조그운전 UI
     QPushButton *m_jogCWBtn;
