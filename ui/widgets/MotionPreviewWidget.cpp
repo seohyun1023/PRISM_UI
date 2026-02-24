@@ -37,14 +37,17 @@ MotionPreviewWidget::MotionPreviewWidget(QWidget *parent)
 }
 
 // ── 녹화 시작/정지 ────────────────────────────────
-void MotionPreviewWidget::startRecording()
+void MotionPreviewWidget::startRecording(bool clearData)
 {
     m_recording = true;
     m_elapsed = 0.0;
-    // 기존 데이터 초기화
-    for (auto &track : m_tracks) {
-        track.samples.clear();
+    if (clearData) {
+        // 덮어쓰기: 기존 데이터 완전 초기화
+        for (auto &track : m_tracks) {
+            track.samples.clear();
+        }
     }
+    // clearData == false: 새 레이어/병합 — 기존 그래프 데이터 유지
     update();
 }
 
@@ -61,6 +64,7 @@ void MotionPreviewWidget::addSample(int axisNumber, const QString &axisName, dou
         AxisTrack track;
         track.name = axisName;
         track.color = nextColor();
+        track.isP2PData = false;  // 실시간 녹화 데이터
         m_tracks[axisNumber] = track;
     }
 
@@ -68,6 +72,7 @@ void MotionPreviewWidget::addSample(int axisNumber, const QString &axisName, dou
     if (track.name.isEmpty() || track.name != axisName) {
         track.name = axisName;
     }
+    track.isP2PData = false;  // 실시간 녹화는 포인트 표시 안 함
     track.samples.append(qMakePair(m_elapsed, position));
 
     // 메모리 관리: 오래된 샘플 제거 (보이는 범위 + 여유 2초)
@@ -98,6 +103,14 @@ void MotionPreviewWidget::clearAll()
     update();
 }
 
+void MotionPreviewWidget::clearAxisTrack(int axisNumber)
+{
+    if (m_tracks.contains(axisNumber)) {
+        m_tracks[axisNumber].samples.clear();
+    }
+    update();
+}
+
 void MotionPreviewWidget::setElapsed(double seconds)
 {
     m_elapsed = seconds;
@@ -107,6 +120,119 @@ void MotionPreviewWidget::setVisibleDuration(double seconds)
 {
     m_visibleDuration = qMax(seconds, 2.0);
     update();
+}
+
+void MotionPreviewWidget::setInterpolationType(InterpolationType type)
+{
+    m_interpolationType = type;
+    update();
+}
+
+void MotionPreviewWidget::setP2PData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points)
+{
+    if (!m_tracks.contains(axisNumber)) {
+        AxisTrack track;
+        track.name = axisName;
+        track.color = nextColor();
+        m_tracks[axisNumber] = track;
+    }
+    
+    auto &track = m_tracks[axisNumber];
+    track.name = axisName;
+    track.samples = points;
+    track.isP2PData = true;  // P2P 데이터로 표시
+    
+    // 시간 범위 계산
+    if (!points.isEmpty()) {
+        double maxTime = 0.0;
+        for (const auto &pt : points) {
+            if (pt.first > maxTime) maxTime = pt.first;
+        }
+        if (maxTime > m_visibleDuration) {
+            m_visibleDuration = maxTime + 2.0;  // 여유 2초
+        }
+    }
+    
+    update();
+}
+
+QPainterPath MotionPreviewWidget::createPath(const QVector<QPointF> &pts, InterpolationType type) const
+{
+    QPainterPath path;
+    if (pts.isEmpty()) return path;
+    
+    path.moveTo(pts[0]);
+    
+    if (pts.size() == 1) return path;
+    if (pts.size() == 2) {
+        path.lineTo(pts[1]);
+        return path;
+    }
+    
+    switch (type) {
+    case Linear: {
+        // 일자 (직선)
+        for (int i = 1; i < pts.size(); ++i) {
+            path.lineTo(pts[i]);
+        }
+        break;
+    }
+    case Quadratic: {
+        // 2차 곡선 (Quadratic Bezier)
+        for (int i = 0; i < pts.size() - 1; ++i) {
+            const QPointF &p1 = pts[i];
+            const QPointF &p2 = pts[i + 1];
+            
+            if (i < pts.size() - 2) {
+                const QPointF &p3 = pts[i + 2];
+                // 중간점을 제어점으로 사용
+                QPointF cp = (p1 + p2) * 0.5;
+                path.quadTo(cp, p2);
+            } else {
+                path.lineTo(p2);
+            }
+        }
+        break;
+    }
+    case Cubic: {
+        // 3차 곡선 (Catmull-Rom → Cubic Bezier)
+        for (int i = 0; i < pts.size() - 1; ++i) {
+            const QPointF &p0 = pts[qMax(i - 1, 0)];
+            const QPointF &p1 = pts[i];
+            const QPointF &p2 = pts[qMin(i + 1, pts.size() - 1)];
+            const QPointF &p3 = pts[qMin(i + 2, pts.size() - 1)];
+
+            // Catmull-Rom → Cubic Bezier 제어점
+            QPointF cp1(p1.x() + (p2.x() - p0.x()) / 6.0,
+                        p1.y() + (p2.y() - p0.y()) / 6.0);
+            QPointF cp2(p2.x() - (p3.x() - p1.x()) / 6.0,
+                        p2.y() - (p3.y() - p1.y()) / 6.0);
+
+            path.cubicTo(cp1, cp2, p2);
+        }
+        break;
+    }
+    case Bezier: {
+        // 베지어 곡선 (더 부드러운 곡선)
+        for (int i = 0; i < pts.size() - 1; ++i) {
+            const QPointF &p1 = pts[i];
+            const QPointF &p2 = pts[i + 1];
+            
+            if (i < pts.size() - 2) {
+                const QPointF &p3 = pts[i + 2];
+                // 제어점 계산
+                QPointF cp1 = p1 + (p2 - p1) * 0.33;
+                QPointF cp2 = p2 - (p3 - p2) * 0.33;
+                path.cubicTo(cp1, cp2, p2);
+            } else {
+                path.lineTo(p2);
+            }
+        }
+        break;
+    }
+    }
+    
+    return path;
 }
 
 // ── 페인트 ─────────────────────────────────────────
@@ -151,10 +277,30 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
 
     if (graphW <= 0 || graphH <= 0) return;
 
+    // ── P2P 데이터가 있는지 확인 ──
+    bool hasP2PData = false;
+    double p2pMaxTime = 0.0;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        if (it.value().isP2PData && !it.value().samples.isEmpty()) {
+            hasP2PData = true;
+            for (const auto &s : it.value().samples) {
+                if (s.first > p2pMaxTime) p2pMaxTime = s.first;
+            }
+        }
+    }
+
     // ── 시간 범위 계산 ──
-    double timeEnd = qMax(m_elapsed, m_visibleDuration);
-    double timeStart = timeEnd - m_visibleDuration;
-    if (timeStart < 0.0) timeStart = 0.0;
+    double timeEnd, timeStart;
+    if (hasP2PData && p2pMaxTime > 0) {
+        // P2P 데이터가 있으면 P2P 데이터 범위에 맞춤 (5% 여유로 최대한 크게)
+        timeEnd = p2pMaxTime * 1.05;
+        timeStart = 0.0;
+    } else {
+        // 실시간 녹화 데이터만 있는 경우
+        timeEnd = qMax(m_elapsed, m_visibleDuration);
+        timeStart = timeEnd - m_visibleDuration;
+        if (timeStart < 0.0) timeStart = 0.0;
+    }
 
     // ── 그리드 ──
     p.setPen(QPen(QColor(50, 50, 55), 1));
@@ -198,20 +344,30 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
 
     // ── Y축 범위 자동 계산 (전체 트랙 통합) ──
     double globalMin = 1e18, globalMax = -1e18;
+    bool hasAnyData = false;
     for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
         for (const auto &s : it.value().samples) {
+            hasAnyData = true;
             if (s.second < globalMin) globalMin = s.second;
             if (s.second > globalMax) globalMax = s.second;
         }
     }
-    if (qAbs(globalMax - globalMin) < 0.1) {
+    
+    if (!hasAnyData) {
+        globalMin = -10.0;
+        globalMax = 10.0;
+    } else if (qAbs(globalMax - globalMin) < 0.1) {
+        // 범위가 너무 작으면 고정 범위 사용
         globalMin -= 5.0;
         globalMax += 5.0;
+    } else {
+        // P2P 데이터만 있는 경우 여유를 최소화 (2%)
+        // 실시간 녹화가 섞여 있으면 여유를 더 줌 (10%)
+        double marginRatio = hasP2PData && !m_recording ? 0.02 : 0.1;
+        double range = globalMax - globalMin;
+        globalMin -= range * marginRatio;
+        globalMax += range * marginRatio;
     }
-    // 여유 10%
-    double range = globalMax - globalMin;
-    globalMin -= range * 0.1;
-    globalMax += range * 0.1;
 
     // ── Y축 라벨 ──
     p.setPen(QColor(100, 100, 100));
@@ -245,6 +401,19 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
         const AxisTrack &track = it.value();
         if (track.samples.size() < 2) continue;
 
+        // 샘플 좌표 배열 준비
+        QVector<QPointF> pts;
+        pts.reserve(track.samples.size());
+        for (const auto &s : track.samples) {
+            pts.append(QPointF(timeToX(s.first), posToY(s.second)));
+        }
+
+        // 보간 방식에 따른 경로 생성
+        QPainterPath path = createPath(pts, m_interpolationType);
+
+        // ── 반드시 브러시 해제 후 path 그리기 (채워짐 방지) ──
+        p.setBrush(Qt::NoBrush);
+
         // 글로우 효과를 위한 반투명 넓은 선
         QPen glowPen(track.color);
         glowPen.setWidthF(4.0);
@@ -252,15 +421,6 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
         glowColor.setAlpha(40);
         glowPen.setColor(glowColor);
         p.setPen(glowPen);
-
-        QPainterPath path;
-        bool started = false;
-        for (const auto &s : track.samples) {
-            double x = timeToX(s.first);
-            double y = posToY(s.second);
-            if (!started) { path.moveTo(x, y); started = true; }
-            else { path.lineTo(x, y); }
-        }
         p.drawPath(path);
 
         // 메인 라인
@@ -268,25 +428,48 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
         p.setPen(mainPen);
         p.drawPath(path);
 
-        // 마지막 점에 현재값 표시 (빛나는 점)
-        const auto &last = track.samples.last();
-        double lx = timeToX(last.first);
-        double ly = posToY(last.second);
+        // P2P 데이터인 경우 모든 포인트를 점으로 표시
+        if (track.isP2PData) {
+            for (const auto &s : track.samples) {
+                double px = timeToX(s.first);
+                double py = posToY(s.second);
+                
+                // 외곽 원 (글로우)
+                p.setBrush(Qt::NoBrush);
+                QPen dotGlow(track.color);
+                dotGlow.setWidthF(1.5);
+                QColor dotGlowColor = track.color;
+                dotGlowColor.setAlpha(100);
+                dotGlow.setColor(dotGlowColor);
+                p.setPen(dotGlow);
+                p.drawEllipse(QPointF(px, py), 4, 4);
+                
+                // 내곽 점
+                p.setBrush(track.color);
+                p.setPen(Qt::NoPen);
+                p.drawEllipse(QPointF(px, py), 3, 3);
+            }
+        } else {
+            // 실시간 녹화인 경우 마지막 점만 표시
+            const auto &last = track.samples.last();
+            double lx = timeToX(last.first);
+            double ly = posToY(last.second);
 
-        // 외곽 원 (글로우)
-        p.setBrush(Qt::NoBrush);
-        QPen dotGlow(track.color);
-        dotGlow.setWidthF(1.5);
-        QColor dotGlowColor = track.color;
-        dotGlowColor.setAlpha(80);
-        dotGlow.setColor(dotGlowColor);
-        p.setPen(dotGlow);
-        p.drawEllipse(QPointF(lx, ly), 5, 5);
+            // 외곽 원 (글로우)
+            p.setBrush(Qt::NoBrush);
+            QPen dotGlow(track.color);
+            dotGlow.setWidthF(1.5);
+            QColor dotGlowColor = track.color;
+            dotGlowColor.setAlpha(80);
+            dotGlow.setColor(dotGlowColor);
+            p.setPen(dotGlow);
+            p.drawEllipse(QPointF(lx, ly), 5, 5);
 
-        // 내곽 점
-        p.setBrush(track.color);
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(QPointF(lx, ly), 2.5, 2.5);
+            // 내곽 점
+            p.setBrush(track.color);
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(QPointF(lx, ly), 2.5, 2.5);
+        }
     }
 
     p.setClipping(false);

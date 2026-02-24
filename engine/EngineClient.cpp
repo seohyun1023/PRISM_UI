@@ -317,6 +317,19 @@ void EngineClient::disableMotor(int axisNumber)
 void EngineClient::moveAbsolute(int axisNumber, double position, double velocity)
 {
     sendMessage(Protocol::createMoveAbsolute(axisNumber, position, velocity));
+
+    // ============================================
+    // UI 개발 모드: 모터 위치를 즉시 업데이트 (시뮬레이션)
+    // 실제 장치 연결 시 이 블록을 삭제하세요
+    // (실제 모터는 엔진이 응답으로 위치를 보내줍니다)
+    // ============================================
+    if (m_motorStates.contains(axisNumber)) {
+        m_motorStates[axisNumber].currentPosition = position;
+        m_motorStates[axisNumber].targetPosition = position;
+        m_motorStates[axisNumber].currentVelocity = velocity;
+        m_motorStates[axisNumber].isMoving = false;
+        emit motorStateUpdated(axisNumber, m_motorStates[axisNumber]);
+    }
 }
 
 void EngineClient::moveRelative(int axisNumber, double distance, double velocity)

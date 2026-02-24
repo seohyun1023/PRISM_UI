@@ -13,6 +13,12 @@
 #include <QGroupBox>
 #include <QTimer>
 #include <QScrollArea>
+#include <QSet>
+#include <QKeyEvent>
+#include <QEvent>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDoubleSpinBox>
 
 #include "../../core/MotionData.h"
 #include "../../core/AxisConfig.h"
@@ -31,10 +37,13 @@ public:
     void setAxisModel(AxisConfigModel *model);
     void setSessionManager(SessionManager *sessionMgr);
     void updateMotorState(int axisNumber, const MotorState &state);
+    
+    bool eventFilter(QObject *obj, QEvent *event) override;
 
 signals:
     void recordingStarted(const QString &sessionId);
     void recordingStopped(const QString &sessionId);
+    void motorStateChanged(int axisNumber, const MotorState &state);  // 조그운전 시뮬레이션용
 
 private slots:
     void onCreateSession();
@@ -44,7 +53,17 @@ private slots:
     void onStopRecording();
     void onAddP2PPoint();
     void onRemoveP2PPoint();
+    void onCaptureCurrentPosition();
+    void onCaptureInitialPosition();
+    void onP2PTableCellChanged(int row, int column);
+    void onPlotP2PGraph();
     void onUpdateTimer();
+    void onSaveP2PData();
+    void onJogSwitchToggled(bool checked);
+    void onJogCW();
+    void onJogCCW();
+    void onJogStop();
+    void onJogSimulationTimer();
 
 private:
     void setupUi();
@@ -61,18 +80,15 @@ private:
     // 세션 관리
     QListWidget *m_sessionList;
     QLineEdit *m_sessionNameEdit;
-    QComboBox *m_modeCombo;
     QPushButton *m_createSessionBtn;
     QPushButton *m_deleteSessionBtn;
 
     // 녹화 컨트롤
     QPushButton *m_startRecordBtn;
     QPushButton *m_stopRecordBtn;
+    QPushButton *m_saveP2PBtn;  // P2P 모드용 저장 버튼
     QLabel *m_recordStatusLabel;
     QLabel *m_recordTimerLabel;
-
-    // E-Stop (상시 노출)
-    QPushButton *m_estopButton;
 
     // 탭 위젯
     QTabWidget *m_modeTab;
@@ -86,14 +102,34 @@ private:
     QPushButton *m_midiRefreshBtn;
     QPushButton *m_midiConnectBtn;
 
+    // MIDI 녹화 모드 (병합/덮어쓰기)
+    QComboBox *m_midiRecordModeCombo;
+    QLabel *m_midiRecordModeLabel;
+
     // P2P 모드
     QComboBox *m_p2pAxisCombo;
     QTableWidget *m_p2pPointTable;
-    QDoubleSpinBox *m_p2pTimeSpin;
-    QDoubleSpinBox *m_p2pPosSpin;
+    QComboBox *m_p2pInterpolationCombo;  // 보간 방식 선택
+    QPushButton *m_captureCurrentBtn;  // 현재 위치 캡처 버튼
+    QPushButton *m_captureInitialBtn;  // 초기 위치 캡처 버튼
     QPushButton *m_addPointBtn;
     QPushButton *m_removePointBtn;
-    QPushButton *m_captureCurrentBtn;
+    QPushButton *m_plotGraphBtn;  // 그래프 그리기 버튼
+    
+    // 조그운전
+    QCheckBox *m_jogSwitch;  // 조그운전 스위치
+    QDialog *m_jogDialog;  // 조그운전 팝업 다이얼로그
+    QComboBox *m_jogAxisCombo;  // 축 선택
+    QDoubleSpinBox *m_jogSpeedSpinBox;  // 속도 입력
+    QPushButton *m_jogCWBtn;  // CW 버튼
+    QPushButton *m_jogCCWBtn;  // CCW 버튼
+    int m_currentJogAxis = -1;  // 현재 조그운전 중인 축
+    
+    // 조그 시뮬레이션
+    QTimer *m_jogSimulationTimer;
+    enum class JogDirection { None, CW, CCW };
+    JogDirection m_currentJogDirection = JogDirection::None;
+    qint64 m_lastJogUpdateTime = 0;
 
     // 모션 프리뷰 (실시간 녹화 그래프)
     MotionPreviewWidget *m_motionPreview;
@@ -106,6 +142,10 @@ private:
     QString m_currentSessionId;
     QMap<int, MotorState> m_motorStates;
     double m_recordingElapsed = 0.0;
+
+    // MIDI 덮어쓰기 모드 추적
+    MidiRecordMethod m_currentRecordMethod = MidiRecordMethod::NewLayer;
+    QSet<int> m_overwriteActiveAxes;  // 현재 녹화 패스에서 실제로 움직인 축 번호
 };
 
 #endif // RECORDINGHUBPAGE_H

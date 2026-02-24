@@ -23,6 +23,7 @@ struct MidiSample {
     double timestamp = 0.0;     // 타임스탬프 (초)
     double analogValue = 0.0;   // 아날로그 값
     int channel = 0;            // MIDI 채널
+    int layer = 0;              // 레이어 번호 (새 레이어 녹화 시 구분용)
 
     QJsonObject toJson() const;
     static MidiSample fromJson(const QJsonObject &json);
@@ -34,6 +35,13 @@ enum class RecordingMode {
     P2P
 };
 
+// MIDI 녹화 방식
+enum class MidiRecordMethod {
+    NewLayer = 0,   // 새 레이어: 기존 데이터 유지, 새 레이어로 녹화
+    Overwrite,      // 덮어쓰기: 기존 데이터 삭제 후 녹화
+    Merge           // 병합: 기존 데이터와 합쳐서 녹화
+};
+
 // 녹화 세션
 struct RecordingSession {
     QString sessionId;              // 세션 ID
@@ -41,6 +49,7 @@ struct RecordingSession {
     RecordingMode mode = RecordingMode::P2P; // 녹화 모드
     QDateTime createdAt;            // 생성 시각
     double duration = 0.0;          // 총 시간 (초)
+    int nextMidiLayer = 0;          // 다음 MIDI 레이어 번호
 
     // 축별 P2P 데이터: key = axisNumber
     QMap<int, QVector<EditingPoint>> p2pData;

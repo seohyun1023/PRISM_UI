@@ -240,6 +240,13 @@ void MainWindow::setupConnections()
             if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
         });
     }
+    if (m_recordingPage) {
+        connect(m_recordingPage, &RecordingHubPage::motorStateChanged, this, [this](int axisNumber, const MotorState &state) {
+            // 조그운전 시뮬레이션에서 발생한 상태 변경을 다른 컴포넌트에 전달
+            if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
+            if (m_rangeLimitPage) m_rangeLimitPage->updateMotorState(axisNumber, state);
+        });
+    }
     if (m_initPage) {
         connect(m_initPage, &InitializationPage::initializationComplete, this, &MainWindow::onInitializationComplete);
     }

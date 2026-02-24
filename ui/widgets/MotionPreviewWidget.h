@@ -20,10 +20,20 @@ class MotionPreviewWidget : public QWidget
     Q_OBJECT
 
 public:
+    enum InterpolationType {
+        Linear,      // 일자 (직선)
+        Quadratic,  // 2차 곡선
+        Cubic,      // 3차 곡선 (Catmull-Rom)
+        Bezier      // 베지어 곡선
+    };
+    Q_ENUM(InterpolationType)
+
     explicit MotionPreviewWidget(QWidget *parent = nullptr);
 
-    /** 녹화 시작 – 데이터 초기화 및 그래프 리셋 */
-    void startRecording();
+    /** 녹화 시작
+     *  @param clearData true면 기존 데이터 초기화 (덮어쓰기),
+     *                   false면 기존 데이터 유지 (새 레이어/병합) */
+    void startRecording(bool clearData = true);
 
     /** 녹화 정지 – 최종 상태 유지 */
     void stopRecording();
@@ -37,11 +47,21 @@ public:
     /** 전체 리셋 */
     void clearAll();
 
+    /** 특정 축의 트랙 데이터만 클리어 (덮어쓰기 시 해당 축만 초기화) */
+    void clearAxisTrack(int axisNumber);
+
     /** 현재 녹화 경과 시간 설정 */
     void setElapsed(double seconds);
 
     /** 표시 시간 범위 설정 (초) – 기본 15초 */
     void setVisibleDuration(double seconds);
+
+    /** 보간 방식 설정 */
+    void setInterpolationType(InterpolationType type);
+    InterpolationType interpolationType() const { return m_interpolationType; }
+
+    /** P2P 데이터를 그래프에 추가 */
+    void setP2PData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -51,16 +71,21 @@ private:
         QString name;
         QColor color;
         QVector<QPair<double, double>> samples;   // (time, position)
+        bool isP2PData = false;  // P2P 데이터인지 여부 (모든 포인트 표시)
     };
 
     QMap<int, AxisTrack> m_tracks;  // key = axisNumber
     bool m_recording = false;
     double m_elapsed = 0.0;
     double m_visibleDuration = 15.0;  // 화면에 보이는 시간 범위(초)
+    InterpolationType m_interpolationType = Cubic;  // 기본값: 3차 곡선
 
     // 축별 자동 색상
     static const QVector<QColor>& defaultColors();
     QColor nextColor() const;
+
+    // 보간 방식에 따른 경로 생성
+    QPainterPath createPath(const QVector<QPointF> &pts, InterpolationType type) const;
 };
 
 #endif // MOTIONPREVIEWWIDGET_H

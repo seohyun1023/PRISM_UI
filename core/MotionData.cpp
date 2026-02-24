@@ -28,6 +28,7 @@ QJsonObject MidiSample::toJson() const
     obj["timestamp"] = timestamp;
     obj["analogValue"] = analogValue;
     obj["channel"] = channel;
+    obj["layer"] = layer;
     return obj;
 }
 
@@ -37,6 +38,7 @@ MidiSample MidiSample::fromJson(const QJsonObject &json)
     s.timestamp = json["timestamp"].toDouble(0.0);
     s.analogValue = json["analogValue"].toDouble(0.0);
     s.channel = json["channel"].toInt(0);
+    s.layer = json["layer"].toInt(0);
     return s;
 }
 
@@ -49,6 +51,7 @@ QJsonObject RecordingSession::toJson() const
     obj["mode"] = (mode == RecordingMode::MIDI) ? "MIDI" : "P2P";
     obj["createdAt"] = createdAt.toString(Qt::ISODate);
     obj["duration"] = duration;
+    obj["nextMidiLayer"] = nextMidiLayer;
 
     // P2P data
     QJsonObject p2pObj;
@@ -88,6 +91,7 @@ RecordingSession RecordingSession::fromJson(const QJsonObject &json)
     session.mode = (json["mode"].toString() == "MIDI") ? RecordingMode::MIDI : RecordingMode::P2P;
     session.createdAt = QDateTime::fromString(json["createdAt"].toString(), Qt::ISODate);
     session.duration = json["duration"].toDouble(0.0);
+    session.nextMidiLayer = json["nextMidiLayer"].toInt(0);
 
     QJsonObject p2pObj = json["p2pData"].toObject();
     for (auto it = p2pObj.constBegin(); it != p2pObj.constEnd(); ++it) {
