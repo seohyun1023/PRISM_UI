@@ -2,6 +2,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QLinearGradient>
+#include <QMouseEvent>
 #include <QtMath>
 #include <algorithm>
 
@@ -128,6 +129,21 @@ void MotionPreviewWidget::setInterpolationType(InterpolationType type)
     update();
 }
 
+QMap<int, QVector<QPair<double, double>>> MotionPreviewWidget::getAllSamples() const
+{
+    QMap<int, QVector<QPair<double, double>>> result;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        result[it.key()] = it.value().samples;
+    }
+    return result;
+}
+
+void MotionPreviewWidget::setCurrentTime(double time)
+{
+    m_currentTime = qMax(0.0, time);
+    update();
+}
+
 void MotionPreviewWidget::setP2PData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points)
 {
     if (!m_tracks.contains(axisNumber)) {
@@ -141,6 +157,34 @@ void MotionPreviewWidget::setP2PData(int axisNumber, const QString &axisName, co
     track.name = axisName;
     track.samples = points;
     track.isP2PData = true;  // P2P 데이터로 표시
+    
+    // 시간 범위 계산
+    if (!points.isEmpty()) {
+        double maxTime = 0.0;
+        for (const auto &pt : points) {
+            if (pt.first > maxTime) maxTime = pt.first;
+        }
+        if (maxTime > m_visibleDuration) {
+            m_visibleDuration = maxTime + 2.0;  // 여유 2초
+        }
+    }
+    
+    update();
+}
+
+void MotionPreviewWidget::setSessionData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points)
+{
+    if (!m_tracks.contains(axisNumber)) {
+        AxisTrack track;
+        track.name = axisName;
+        track.color = nextColor();
+        m_tracks[axisNumber] = track;
+    }
+    
+    auto &track = m_tracks[axisNumber];
+    track.name = axisName;
+    track.samples = points;
+    track.isP2PData = false;  // 녹화 중과 동일하게 표시 (포인트 표시 안 함)
     
     // 시간 범위 계산
     if (!points.isEmpty()) {
@@ -233,6 +277,59 @@ QPainterPath MotionPreviewWidget::createPath(const QVector<QPointF> &pts, Interp
     }
     
     return path;
+}
+
+// ── 마우스 이벤트 ──────────────────────────────────
+void MotionPreviewWidget::mousePressEvent(QMouseEvent *event)
+{
+    const int marginL = 50;
+    const int marginR = 12;
+    const int marginT = 24;
+    const int marginB = 20;
+    
+    const int w = width();
+    const int h = height();
+    const int graphW = w - marginL - marginR;
+    const int graphH = h - marginT - marginB;
+    
+    // 그래프 영역 내 클릭인지 확인
+    QPointF pos = event->pos();
+    if (pos.x() >= marginL && pos.x() <= marginL + graphW && 
+        pos.y() >= marginT && pos.y() <= marginT + graphH) {
+        
+        // P2P 데이터가 있는지 확인하여 시간 범위 계산
+        bool hasP2PData = false;
+        double p2pMaxTime = 0.0;
+        for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+            if (it.value().isP2PData && !it.value().samples.isEmpty()) {
+                hasP2PData = true;
+                for (const auto &s : it.value().samples) {
+                    if (s.first > p2pMaxTime) p2pMaxTime = s.first;
+                }
+            }
+        }
+        
+        double timeEnd, timeStart;
+        if (hasP2PData && p2pMaxTime > 0) {
+            timeEnd = p2pMaxTime * 1.05;
+            timeStart = 0.0;
+        } else {
+            timeEnd = qMax(m_elapsed, m_visibleDuration);
+            timeStart = timeEnd - m_visibleDuration;
+            if (timeStart < 0.0) timeStart = 0.0;
+        }
+        
+        // 클릭한 X 위치를 시간으로 변환
+        double ratio = (pos.x() - marginL) / graphW;
+        ratio = qBound(0.0, ratio, 1.0);
+        double clickedTime = timeStart + (timeEnd - timeStart) * ratio;
+        
+        m_currentTime = clickedTime;
+        emit timeClicked(clickedTime);
+        update();
+    }
+    
+    QWidget::mousePressEvent(event);
 }
 
 // ── 페인트 ─────────────────────────────────────────
@@ -390,6 +487,40 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
         return marginT + graphH * (1.0 - ratio);
     };
 
+    // ── 현재 시간 위치 표시 (재생 헤드 또는 녹화 위치) ──
+    double displayTime = m_recording ? m_elapsed : m_currentTime;
+    if (displayTime >= timeStart && displayTime <= timeEnd) {
+        double currentX = timeToX(displayTime);
+        
+        // 수직선 (재생 헤드)
+        QPen playheadPen(m_recording ? QColor(244, 67, 54, 180) : QColor(244, 67, 54), 
+                         m_recording ? 1.5 : 2.0,
+                         m_recording ? Qt::DashLine : Qt::SolidLine);
+        p.setPen(playheadPen);
+        p.drawLine(QPointF(currentX, marginT), QPointF(currentX, marginT + graphH));
+        
+        // 삼각형 헤드 (재생 중일 때만)
+        if (!m_recording && m_currentTime > 0) {
+            QPolygonF triangle;
+            triangle << QPointF(currentX, marginT - 8)
+                     << QPointF(currentX - 6, marginT)
+                     << QPointF(currentX + 6, marginT);
+            p.setBrush(QColor(244, 67, 54));
+            p.setPen(Qt::NoPen);
+            p.drawPolygon(triangle);
+            
+            // 시간 라벨 (재생 중일 때만)
+            p.setPen(QColor(244, 67, 54));
+            QFont timeFont("Segoe UI", 8, QFont::Bold);
+            p.setFont(timeFont);
+            QString timeText = QString("%1s").arg(m_currentTime, 0, 'f', 2);
+            QRectF timeRect(currentX - 25, marginT - 22, 50, 14);
+            p.fillRect(timeRect, QColor(244, 67, 54));
+            p.setPen(Qt::white);
+            p.drawText(timeRect, Qt::AlignCenter, timeText);
+        }
+    }
+
     // ── 클립 영역 설정 ──
     p.setClipRect(marginL, marginT, graphW, graphH);
 
@@ -519,15 +650,6 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
         p.drawText(lx0 + 20, lyy, legendTotalW - 24, 14, Qt::AlignLeft | Qt::AlignVCenter,
                    QString("%1  %2").arg(track.name).arg(lastVal, 0, 'f', 1));
         lyy += 16;
-    }
-
-    // ── 현재 시간 표시선 (녹화 중일 때) ──
-    if (m_recording) {
-        double cx = timeToX(m_elapsed);
-        if (cx >= marginL && cx <= marginL + graphW) {
-            p.setPen(QPen(QColor(244, 67, 54, 120), 1, Qt::DashLine));
-            p.drawLine(QPointF(cx, marginT), QPointF(cx, marginT + graphH));
-        }
     }
 
     // ── 테두리 ──

@@ -456,6 +456,12 @@ void EngineClient::startPlayback(const QString &motionId)
     setSystemState(SystemState::Playing);
 }
 
+void EngineClient::stopPlayback()
+{
+    sendMessage(Protocol::createPlaybackStop());
+    setSystemState(SystemState::Ready);
+}
+
 void EngineClient::requestStatus()
 {
     sendMessage(Protocol::createRequestStatus());

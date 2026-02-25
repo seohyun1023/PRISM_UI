@@ -83,6 +83,7 @@ public:
     static ProtocolMessage createRecordingStart(const QString &sessionId, const QString &mode);
     static ProtocolMessage createRecordingStop(const QString &sessionId);
     static ProtocolMessage createPlaybackStart(const QString &motionId);
+    static ProtocolMessage createPlaybackStop();
     static ProtocolMessage createRequestStatus();
     static ProtocolMessage createChangeControlMode(int axisNumber, const QString &mode);
     static ProtocolMessage createSetAxisConfig(const QJsonObject &axisConfigJson);

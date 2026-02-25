@@ -272,6 +272,14 @@ ProtocolMessage Protocol::createPlaybackStart(const QString &motionId)
     return msg;
 }
 
+ProtocolMessage Protocol::createPlaybackStop()
+{
+    ProtocolMessage msg;
+    msg.type = MessageType::CMD_PLAYBACK_STOP;
+    msg.requestId = generateRequestId();
+    return msg;
+}
+
 ProtocolMessage Protocol::createRequestStatus()
 {
     ProtocolMessage msg;

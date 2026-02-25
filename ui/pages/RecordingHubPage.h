@@ -23,9 +23,9 @@
 #include "../../core/MotionData.h"
 #include "../../core/AxisConfig.h"
 #include "../../engine/EngineClient.h"
+#include "../widgets/MotionPreviewWidget.h"
 
 class XTouchExtenderWidget;
-class MotionPreviewWidget;
 
 class RecordingHubPage : public QWidget
 {
@@ -37,6 +37,7 @@ public:
     void setAxisModel(AxisConfigModel *model);
     void setSessionManager(SessionManager *sessionMgr);
     void updateMotorState(int axisNumber, const MotorState &state);
+    void updateAxisRange(int axisNumber);  // 레인지 설정 변경 시 호출
     
     bool eventFilter(QObject *obj, QEvent *event) override;
 
@@ -58,7 +59,11 @@ private slots:
     void onP2PTableCellChanged(int row, int column);
     void onPlotP2PGraph();
     void onUpdateTimer();
+    void onPlaybackTimer();  // 재생 진행 타이머
     void onSaveP2PData();
+    void onSaveMidiData();
+    void onPlayRecording();
+    void onSystemStateChanged(SystemState state);
     void onJogSwitchToggled(bool checked);
     void onJogCW();
     void onJogCCW();
@@ -72,6 +77,15 @@ private:
     void setupSessionPanel();
     void refreshSessionList();
     void refreshP2PTable();
+    
+    // 보간 곡선 샘플링 헬퍼 함수들
+    double interpolatePosition(const QVector<QPair<double, double>> &points, 
+                               double time,
+                               MotionPreviewWidget::InterpolationType interpType);
+    QVector<QPair<double, double>> sampleInterpolatedCurve(
+        const QVector<QPair<double, double>> &points,
+        MotionPreviewWidget::InterpolationType interpType,
+        double sampleInterval = 0.01);
 
     EngineClient *m_engine;
     AxisConfigModel *m_axisModel = nullptr;
@@ -84,9 +98,11 @@ private:
     QPushButton *m_deleteSessionBtn;
 
     // 녹화 컨트롤
-    QPushButton *m_startRecordBtn;
-    QPushButton *m_stopRecordBtn;
-    QPushButton *m_saveP2PBtn;  // P2P 모드용 저장 버튼
+    QPushButton *m_startRecordBtn;  // REC 버튼
+    QPushButton *m_stopRecordBtn;   // STOP 버튼
+    QPushButton *m_playBtn;         // PLAY 버튼
+    QPushButton *m_saveP2PBtn;      // P2P 모드용 저장 버튼
+    QPushButton *m_saveMidiBtn;     // MIDI 모드용 저장 버튼 (SAVE)
     QLabel *m_recordStatusLabel;
     QLabel *m_recordTimerLabel;
 
@@ -138,10 +154,15 @@ private:
     QTableWidget *m_motorStatusTable;
 
     QTimer *m_updateTimer;
+    QTimer *m_playbackTimer;  // 재생 진행 타이머
     bool m_isRecording = false;
+    bool m_isPlaying = false;
     QString m_currentSessionId;
+    QString m_currentMotionId;  // 현재 재생 중인 모션 ID
     QMap<int, MotorState> m_motorStates;
     double m_recordingElapsed = 0.0;
+    double m_playbackElapsed = 0.0;  // 재생 경과 시간
+    double m_playbackDuration = 0.0;  // 재생 총 시간
 
     // MIDI 덮어쓰기 모드 추적
     MidiRecordMethod m_currentRecordMethod = MidiRecordMethod::NewLayer;

@@ -62,9 +62,26 @@ public:
 
     /** P2P 데이터를 그래프에 추가 */
     void setP2PData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points);
+    
+    /** 세션 데이터를 그래프에 추가 (녹화 중과 동일한 표시 방식) */
+    void setSessionData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points);
+
+    /** 축별 샘플 데이터 가져오기 (time, position) */
+    QMap<int, QVector<QPair<double, double>>> getAllSamples() const;
+
+    /** 현재 시간 위치 설정 (재생 헤드 위치) */
+    void setCurrentTime(double time);
+
+    /** 현재 시간 위치 가져오기 */
+    double currentTime() const { return m_currentTime; }
+
+signals:
+    /** 시간바 클릭 시 발생 (클릭한 시간 위치) */
+    void timeClicked(double time);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
 
 private:
     struct AxisTrack {
@@ -78,6 +95,7 @@ private:
     bool m_recording = false;
     double m_elapsed = 0.0;
     double m_visibleDuration = 15.0;  // 화면에 보이는 시간 범위(초)
+    double m_currentTime = 0.0;  // 현재 시간 위치 (재생 헤드)
     InterpolationType m_interpolationType = Cubic;  // 기본값: 3차 곡선
 
     // 축별 자동 색상

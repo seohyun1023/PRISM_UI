@@ -69,6 +69,7 @@ public:
     void startRecording(const QString &sessionId, const QString &mode);
     void stopRecording(const QString &sessionId);
     void startPlayback(const QString &motionId);
+    void stopPlayback();
     void requestStatus();
     void changeControlMode(int axisNumber, const QString &mode);
     void setAxisConfig(const QJsonObject &config);

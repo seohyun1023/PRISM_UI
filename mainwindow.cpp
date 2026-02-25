@@ -429,6 +429,11 @@ void MainWindow::onRangeConfigured(int axisNumber)
     if (m_stateMgr->allAxesRangeConfigured(&m_axisModel)) {
         m_stateMgr->setRangeConfigComplete(true);
     }
+
+    // 녹화 허브에서 해당 축이 매핑된 채널의 레인지 업데이트
+    if (m_recordingPage) {
+        m_recordingPage->updateAxisRange(axisNumber);
+    }
 }
 
 void MainWindow::onInitializationComplete()
