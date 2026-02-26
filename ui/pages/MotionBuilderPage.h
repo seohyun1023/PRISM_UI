@@ -11,11 +11,27 @@
 #include <QGroupBox>
 #include <QListWidget>
 #include <QSlider>
+#include <QLineEdit>
+#include <QUuid>
 
 #include "../../core/MotionData.h"
 #include "../../core/AxisConfig.h"
 #include "../../engine/EngineClient.h"
-#include "../../mvp/views/TimelineWidget.h"
+#include "../../ui/widgets/MotionPreviewWidget.h"
+
+// 타임라인 항목 구조체
+struct TimelineItem {
+    QString itemId;              // 항목 고유 ID
+    QString sessionId;           // 원본 세션 ID
+    QString name;               // 항목 이름
+    RecordingMode type;          // MIDI 또는 P2P
+    double startTime = 0.0;     // 시작 시간 (초)
+    double duration = 0.0;      // 길이 (초)
+    
+    TimelineItem() {
+        itemId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    }
+};
 
 class MotionBuilderPage : public QWidget
 {
@@ -26,65 +42,97 @@ public:
 
     void setAxisModel(AxisConfigModel *model);
     void setSessionManager(SessionManager *sessionMgr);
+    void updateSessionList();  // 외부에서 세션 목록 갱신을 위한 public 메서드
 
 signals:
     void motionCreated(const QString &motionId);
 
 private slots:
-    void onSessionSelected();
-    void onAxisSelected(int index);
-    void onPointEdited(int row, int col);
-    void onAddPoint();
-    void onRemovePoint();
-    void onSpeedChanged(double value);
-    void onAxisEnableToggled(int axisNumber, bool enabled);
+    // 세션 추가
+    void onSessionDoubleClicked(QListWidgetItem *item);
+    void onAddSessionToTimeline();
+    
+    // 타임라인 관리
+    void onTimelineItemSelected();
+    void onDeleteTimelineItem();
+    void onSelectAllTimelineItems();
+    void onDeleteAllTimelineItems();
+    void onMoveTimelineItemUp();
+    void onMoveTimelineItemDown();
+    void onStartTimeChanged(double time);
+    
+    // 병합 및 정렬
+    void onMergeItems();        // 병합 (동시 실행)
+    void onSequentialSort();    // 순차 정렬
+    
+    // 모션 생성 및 관리
+    void onGenerateMotion();
+    void onDeleteMotion();
+    void onDuplicateMotion();
     void onExportMotion();
-    void onPreview();
+    
+    // 재생
+    void onPlayMotion();
+    
+    // 모션 선택
+    void onGeneratedMotionSelected();
 
 private:
     void setupUi();
     void refreshSessionList();
-    void refreshPointTable();
-    void refreshAxisEnableList();
-    void updateTimeline();
+    void refreshTimelineTable();
+    void refreshGeneratedMotionList();
+    void updateTotalDuration();
+    void updateMotionPreview();
+    
+    // 타임라인 데이터를 모션 데이터로 변환
+    MotionData buildMotionFromTimeline();
+    
+    // 시간 포맷팅
+    QString formatTime(double seconds);
 
     EngineClient *m_engine;
     AxisConfigModel *m_axisModel = nullptr;
     SessionManager *m_sessionMgr = nullptr;
 
-    // 세션 선택
-    QComboBox *m_sessionCombo;
-
-    // 축 선택
-    QComboBox *m_axisCombo;
-
-    // 축별 사용 여부
-    QGroupBox *m_axisEnableGroup;
-    QMap<int, QCheckBox*> m_axisCheckBoxes;
-
-    // 포인트 편집 테이블
-    QTableWidget *m_pointTable;
-    QPushButton *m_addPointBtn;
-    QPushButton *m_removePointBtn;
-
-    // 타임라인
-    TimelineWidget *m_timeline;
-    QSlider *m_timeSlider;
-    QLabel *m_timeLabel;
-
-    // 속도/구간 편집
-    QDoubleSpinBox *m_speedSpin;
+    // 왼쪽 패널: 세션 목록
+    QListWidget *m_sessionList;
+    QPushButton *m_addSessionBtn;
+    
+    // 타임라인 테이블
+    QTableWidget *m_timelineTable;
+    QPushButton *m_deleteTimelineBtn;
+    QPushButton *m_selectAllTimelineBtn;
+    QPushButton *m_deleteAllTimelineBtn;
+    QPushButton *m_moveUpBtn;
+    QPushButton *m_moveDownBtn;
     QDoubleSpinBox *m_startTimeSpin;
-    QDoubleSpinBox *m_endTimeSpin;
-
-    // 출력
+    QPushButton *m_mergeBtn;
+    QPushButton *m_sequentialSortBtn;
+    QLabel *m_totalTimeLabel;
+    
+    // 모션 프리뷰
+    MotionPreviewWidget *m_motionPreview;
+    QLabel *m_previewTimeLabel;
+    
+    // 모션 설정
     QLineEdit *m_motionNameEdit;
-    QPushButton *m_exportBtn;
-    QPushButton *m_previewBtn;
-
-    QString m_currentSessionId;
-    int m_currentAxisNum = -1;
-    MotionData m_workingMotion;
+    QLineEdit *m_motionDescEdit;
+    QCheckBox *m_repeatPlaybackCheck;
+    QPushButton *m_generateMotionBtn;
+    
+    // 생성된 모션 리스트
+    QListWidget *m_generatedMotionList;
+    QPushButton *m_deleteMotionBtn;
+    QPushButton *m_duplicateMotionBtn;
+    QPushButton *m_exportMotionBtn;
+    
+    // 재생 컨트롤
+    QPushButton *m_playBtn;
+    QLabel *m_playbackTimeLabel;
+    
+    // 데이터
+    QVector<TimelineItem> m_timelineItems;
 };
 
 #endif // MOTIONBUILDERPAGE_H

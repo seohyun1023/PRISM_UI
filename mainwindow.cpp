@@ -246,6 +246,12 @@ void MainWindow::setupConnections()
             if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
             if (m_rangeLimitPage) m_rangeLimitPage->updateMotorState(axisNumber, state);
         });
+        // 녹화 허브에서 세션 목록이 변경될 때 모션 생성기 페이지 갱신
+        connect(m_recordingPage, &RecordingHubPage::sessionListChanged, this, [this]() {
+            if (m_motionBuilderPage) {
+                m_motionBuilderPage->updateSessionList();
+            }
+        });
     }
     if (m_initPage) {
         connect(m_initPage, &InitializationPage::initializationComplete, this, &MainWindow::onInitializationComplete);
@@ -299,6 +305,11 @@ void MainWindow::onPageSelected(int index)
     }
 
     m_pageStack->setCurrentIndex(index);
+    
+    // 모션 생성기 페이지로 전환될 때 세션 목록 갱신
+    if (index == PAGE_MOTION_BUILDER && m_motionBuilderPage) {
+        m_motionBuilderPage->updateSessionList();
+    }
 }
 
 void MainWindow::onConnectionStateChanged(ConnectionState state)

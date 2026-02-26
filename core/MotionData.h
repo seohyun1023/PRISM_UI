@@ -51,8 +51,11 @@ struct RecordingSession {
     double duration = 0.0;          // 총 시간 (초)
     int nextMidiLayer = 0;          // 다음 MIDI 레이어 번호
 
-    // 축별 P2P 데이터: key = axisNumber
+    // 축별 P2P 데이터: key = axisNumber (샘플링된 데이터 - 실행용)
     QMap<int, QVector<EditingPoint>> p2pData;
+    
+    // 축별 원본 P2P 포인트: key = axisNumber (사용자가 입력한 원본 포인트만 - 표시/편집용)
+    QMap<int, QVector<EditingPoint>> originalP2PData;
 
     // 축별 MIDI 데이터: key = axisNumber
     QMap<int, QVector<MidiSample>> midiData;

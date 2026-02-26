@@ -45,6 +45,7 @@ signals:
     void recordingStarted(const QString &sessionId);
     void recordingStopped(const QString &sessionId);
     void motorStateChanged(int axisNumber, const MotorState &state);  // 조그운전 시뮬레이션용
+    void sessionListChanged();  // 세션 목록이 변경되었을 때 (생성/삭제)
 
 private slots:
     void onCreateSession();

@@ -53,7 +53,7 @@ QJsonObject RecordingSession::toJson() const
     obj["duration"] = duration;
     obj["nextMidiLayer"] = nextMidiLayer;
 
-    // P2P data
+    // P2P data (샘플링된 데이터)
     QJsonObject p2pObj;
     for (auto it = p2pData.constBegin(); it != p2pData.constEnd(); ++it) {
         QJsonArray arr;
@@ -62,6 +62,16 @@ QJsonObject RecordingSession::toJson() const
         p2pObj[QString::number(it.key())] = arr;
     }
     obj["p2pData"] = p2pObj;
+    
+    // Original P2P data (원본 포인트)
+    QJsonObject originalP2pObj;
+    for (auto it = originalP2PData.constBegin(); it != originalP2PData.constEnd(); ++it) {
+        QJsonArray arr;
+        for (const auto &pt : it.value())
+            arr.append(pt.toJson());
+        originalP2pObj[QString::number(it.key())] = arr;
+    }
+    obj["originalP2PData"] = originalP2pObj;
 
     // MIDI data
     QJsonObject midiObj;
@@ -101,6 +111,17 @@ RecordingSession RecordingSession::fromJson(const QJsonObject &json)
         for (const auto &v : arr)
             points.append(EditingPoint::fromJson(v.toObject()));
         session.p2pData[axisNum] = points;
+    }
+    
+    // Original P2P data (하위 호환성을 위해 없으면 빈 맵)
+    QJsonObject originalP2pObj = json["originalP2PData"].toObject();
+    for (auto it = originalP2pObj.constBegin(); it != originalP2pObj.constEnd(); ++it) {
+        int axisNum = it.key().toInt();
+        QJsonArray arr = it.value().toArray();
+        QVector<EditingPoint> points;
+        for (const auto &v : arr)
+            points.append(EditingPoint::fromJson(v.toObject()));
+        session.originalP2PData[axisNum] = points;
     }
 
     QJsonObject midiObj = json["midiData"].toObject();

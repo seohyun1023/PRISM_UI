@@ -4,6 +4,7 @@
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QtMath>
+#include <QSet>
 #include <algorithm>
 
 // ── 기본 색상 팔레트 ──────────────────────────────
@@ -144,7 +145,8 @@ void MotionPreviewWidget::setCurrentTime(double time)
     update();
 }
 
-void MotionPreviewWidget::setP2PData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points)
+void MotionPreviewWidget::setP2PData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points,
+                                      const QVector<QPair<double, double>> &originalPoints)
 {
     if (!m_tracks.contains(axisNumber)) {
         AxisTrack track;
@@ -156,6 +158,7 @@ void MotionPreviewWidget::setP2PData(int axisNumber, const QString &axisName, co
     auto &track = m_tracks[axisNumber];
     track.name = axisName;
     track.samples = points;
+    track.originalPoints = originalPoints;  // 원본 포인트 저장
     track.isP2PData = true;  // P2P 데이터로 표시
     
     // 시간 범위 계산
@@ -561,24 +564,63 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
 
         // P2P 데이터인 경우 모든 포인트를 점으로 표시
         if (track.isP2PData) {
+            // 원본 포인트의 시간 목록 생성 (빠른 검색을 위해)
+            QSet<double> originalTimes;
+            for (const auto &orig : track.originalPoints) {
+                originalTimes.insert(orig.first);
+            }
+            
+            // 먼저 일반 샘플링된 포인트들을 작은 원으로 표시
             for (const auto &s : track.samples) {
                 double px = timeToX(s.first);
                 double py = posToY(s.second);
                 
-                // 외곽 원 (글로우)
+                // 원본 포인트인지 확인 (시간만 비교)
+                bool isOriginal = originalTimes.contains(s.first);
+                
+                if (!isOriginal) {
+                    // 일반 샘플링된 포인트는 작은 원으로 표시
+                    p.setBrush(Qt::NoBrush);
+                    QPen dotGlow(track.color);
+                    dotGlow.setWidthF(1.0);
+                    QColor dotGlowColor = track.color;
+                    dotGlowColor.setAlpha(80);
+                    dotGlow.setColor(dotGlowColor);
+                    p.setPen(dotGlow);
+                    p.drawEllipse(QPointF(px, py), 3, 3);
+                    
+                    // 내곽 점
+                    p.setBrush(track.color);
+                    p.setPen(Qt::NoPen);
+                    p.drawEllipse(QPointF(px, py), 2, 2);
+                }
+            }
+            
+            // 원본 포인트는 더 큰 원으로 표시
+            for (const auto &orig : track.originalPoints) {
+                double px = timeToX(orig.first);
+                double py = posToY(orig.second);
+                
+                // 외곽 원 (글로우) - 더 두껍게
                 p.setBrush(Qt::NoBrush);
                 QPen dotGlow(track.color);
-                dotGlow.setWidthF(1.5);
+                dotGlow.setWidthF(2.5);
                 QColor dotGlowColor = track.color;
-                dotGlowColor.setAlpha(100);
+                dotGlowColor.setAlpha(150);
                 dotGlow.setColor(dotGlowColor);
                 p.setPen(dotGlow);
-                p.drawEllipse(QPointF(px, py), 4, 4);
+                p.drawEllipse(QPointF(px, py), 6, 6);
                 
-                // 내곽 점
+                // 중간 원 (테두리)
+                p.setBrush(Qt::NoBrush);
+                QPen borderPen(Qt::white, 1.5);
+                p.setPen(borderPen);
+                p.drawEllipse(QPointF(px, py), 5, 5);
+                
+                // 내곽 점 (채워진 원)
                 p.setBrush(track.color);
                 p.setPen(Qt::NoPen);
-                p.drawEllipse(QPointF(px, py), 3, 3);
+                p.drawEllipse(QPointF(px, py), 4, 4);
             }
         } else {
             // 실시간 녹화인 경우 마지막 점만 표시

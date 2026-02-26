@@ -60,8 +60,11 @@ public:
     void setInterpolationType(InterpolationType type);
     InterpolationType interpolationType() const { return m_interpolationType; }
 
-    /** P2P 데이터를 그래프에 추가 */
-    void setP2PData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points);
+    /** P2P 데이터를 그래프에 추가 
+     *  @param points 샘플링된 모든 포인트
+     *  @param originalPoints 사용자가 입력한 원본 포인트 (더 큰 원으로 표시됨) */
+    void setP2PData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points, 
+                    const QVector<QPair<double, double>> &originalPoints = QVector<QPair<double, double>>());
     
     /** 세션 데이터를 그래프에 추가 (녹화 중과 동일한 표시 방식) */
     void setSessionData(int axisNumber, const QString &axisName, const QVector<QPair<double, double>> &points);
@@ -87,7 +90,8 @@ private:
     struct AxisTrack {
         QString name;
         QColor color;
-        QVector<QPair<double, double>> samples;   // (time, position)
+        QVector<QPair<double, double>> samples;   // (time, position) - 샘플링된 모든 포인트
+        QVector<QPair<double, double>> originalPoints;  // (time, position) - 사용자가 입력한 원본 포인트
         bool isP2PData = false;  // P2P 데이터인지 여부 (모든 포인트 표시)
     };
 
