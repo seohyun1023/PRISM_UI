@@ -14,6 +14,8 @@
 #include <QScrollArea>
 #include <QSet>
 #include <QSplitter>
+#include <QTimer>
+#include <QMessageBox>
 
 // --- MotionBuilderPage ---
 MotionBuilderPage::MotionBuilderPage(EngineClient *engine, QWidget *parent)
@@ -21,6 +23,16 @@ MotionBuilderPage::MotionBuilderPage(EngineClient *engine, QWidget *parent)
     , m_engine(engine)
 {
     setupUi();
+    
+    // 재생 타이머 초기화
+    m_playbackTimer = new QTimer(this);
+    m_playbackTimer->setInterval(16);  // 약 60fps
+    connect(m_playbackTimer, &QTimer::timeout, this, &MotionBuilderPage::onPlaybackTimer);
+    
+    // 엔진 연결
+    if (m_engine) {
+        connect(m_engine, &EngineClient::systemStateChanged, this, &MotionBuilderPage::onSystemStateChanged);
+    }
 }
 
 void MotionBuilderPage::setAxisModel(AxisConfigModel *model)
@@ -85,6 +97,48 @@ void MotionBuilderPage::setupUi()
     sessionLayout->addWidget(m_addSessionBtn);
 
     leftLayout->addWidget(sessionGroup);
+    
+    // ── 재생 컨트롤 (녹화허브와 동일한 위치 및 스타일) ──
+    auto *previewPlaybackGroup = new QGroupBox("재생 컨트롤", this);
+    previewPlaybackGroup->setStyleSheet(sessionGroup->styleSheet());
+    auto *previewPlaybackLayout = new QVBoxLayout(previewPlaybackGroup);
+    previewPlaybackLayout->setContentsMargins(6, 14, 6, 6);
+    previewPlaybackLayout->setSpacing(4);
+    
+    m_previewStatusLabel = new QLabel("대기 중", this);
+    m_previewStatusLabel->setStyleSheet("color: #aaa; font-size: 12px; font-weight: bold; padding: 2px;");
+    m_previewTimerLabel = new QLabel("00:00.0", this);
+    m_previewTimerLabel->setStyleSheet("color: #666; font-size: 16px; font-family: monospace; padding: 2px;");
+    previewPlaybackLayout->addWidget(m_previewStatusLabel);
+    previewPlaybackLayout->addWidget(m_previewTimerLabel);
+    
+    auto *previewPlaybackBtnLayout = new QHBoxLayout();
+    previewPlaybackBtnLayout->setSpacing(4);
+    
+    // PLAY 버튼 (재생)
+    m_previewPlayBtn = new QPushButton("PLAY", this);
+    m_previewPlayBtn->setStyleSheet(
+        "QPushButton { background: #1976D2; color: white; font-weight: bold; padding: 6px; border-radius: 4px; font-size: 11px; }"
+        "QPushButton:hover { background: #2196F3; }"
+        "QPushButton:disabled { background: #333; color: #666; }"
+    );
+    connect(m_previewPlayBtn, &QPushButton::clicked, this, &MotionBuilderPage::onPlayPreview);
+    
+    // STOP 버튼 (정지)
+    m_previewStopBtn = new QPushButton("STOP", this);
+    m_previewStopBtn->setEnabled(false);
+    m_previewStopBtn->setStyleSheet(
+        "QPushButton { background: #455A64; color: white; font-weight: bold; padding: 6px; border-radius: 4px; font-size: 11px; }"
+        "QPushButton:hover { background: #607D8B; }"
+        "QPushButton:disabled { background: #333; color: #666; }"
+    );
+    connect(m_previewStopBtn, &QPushButton::clicked, this, &MotionBuilderPage::onStopPlayback);
+    
+    previewPlaybackBtnLayout->addWidget(m_previewPlayBtn);
+    previewPlaybackBtnLayout->addWidget(m_previewStopBtn);
+    previewPlaybackLayout->addLayout(previewPlaybackBtnLayout);
+    
+    leftLayout->addWidget(previewPlaybackGroup);
     leftLayout->addStretch();
 
     mainLayout->addWidget(leftPanel, 0);
@@ -382,13 +436,20 @@ void MotionBuilderPage::onAddSessionToTimeline()
     auto *session = m_sessionMgr->getSession(sessionId);
     if (!session) return;
 
+    // 기존 항목들의 최대 끝 시간 계산 (자동 순차 배치를 위해)
+    double maxEndTime = 0.0;
+    for (const auto &existingItem : m_timelineItems) {
+        double endTime = existingItem.startTime + existingItem.duration;
+        maxEndTime = qMax(maxEndTime, endTime);
+    }
+
     // 타임라인에 추가
     TimelineItem timelineItem;
     timelineItem.sessionId = sessionId;
     timelineItem.name = session->sessionName;
     timelineItem.type = session->mode;
     timelineItem.duration = session->duration;
-    timelineItem.startTime = 0.0;
+    timelineItem.startTime = maxEndTime;  // 이전 항목의 끝 시간 이후로 자동 배치
 
     m_timelineItems.append(timelineItem);
     refreshTimelineTable();
@@ -574,17 +635,34 @@ void MotionBuilderPage::onSequentialSort()
     QVector<int> selectedRows;
     for (auto *item : selected) {
         int row = m_timelineTable->row(item);
-        if (row >= 0) {
+        if (row >= 0 && row < m_timelineItems.size()) {
             selectedRows.append(row);
         }
     }
     
-    // 중복 제거 및 정렬
+    // 중복 제거
     std::sort(selectedRows.begin(), selectedRows.end());
     selectedRows.erase(std::unique(selectedRows.begin(), selectedRows.end()), selectedRows.end());
 
+    // 선택한 항목들을 현재 startTime 기준으로 정렬 (가장 이른 시간부터)
+    std::sort(selectedRows.begin(), selectedRows.end(),
+              [this](int a, int b) {
+                  if (a >= m_timelineItems.size() || b >= m_timelineItems.size()) return a < b;
+                  return m_timelineItems[a].startTime < m_timelineItems[b].startTime;
+              });
+
+    // 선택한 항목들 중 가장 이른 startTime을 기준으로 순차 배치
+    // 또는 m_startTimeSpin->value()가 더 이르면 그것을 사용
+    double baseStartTime = m_startTimeSpin->value();
+    if (!selectedRows.isEmpty() && selectedRows[0] < m_timelineItems.size()) {
+        double earliestTime = m_timelineItems[selectedRows[0]].startTime;
+        if (earliestTime < baseStartTime) {
+            baseStartTime = earliestTime;
+        }
+    }
+
     // 선택한 항목들을 순차적으로 배치
-    double currentStart = m_startTimeSpin->value();
+    double currentStart = baseStartTime;
     for (int row : selectedRows) {
         if (row < m_timelineItems.size()) {
             m_timelineItems[row].startTime = currentStart;
@@ -611,6 +689,26 @@ void MotionBuilderPage::updateTotalDuration()
     QString timeStr = QString("00:00.000 / %1").arg(formatTime(maxEndTime));
     m_previewTimeLabel->setText(timeStr);
     m_playbackTimeLabel->setText(timeStr);
+    
+    // 좌측하단 재생 컨트롤의 시간 레이블 업데이트
+    if (maxEndTime > 0) {
+        int min = static_cast<int>(maxEndTime) / 60;
+        int sec = static_cast<int>(maxEndTime) % 60;
+        int tenth = static_cast<int>(maxEndTime * 10) % 10;
+        m_previewTimerLabel->setText(QString("%1:%2.%3").arg(min, 2, 10, QChar('0')).arg(sec, 2, 10, QChar('0')).arg(tenth));
+        m_previewTimerLabel->setStyleSheet("color: #4CAF50; font-size: 16px; font-family: monospace; padding: 2px;");
+        
+        // 재생 버튼 활성화 (타임라인에 데이터가 있으면)
+        if (!m_isPlaying) {
+            m_previewPlayBtn->setEnabled(true);
+        }
+    } else {
+        m_previewTimerLabel->setText("0:00.0");
+        m_previewTimerLabel->setStyleSheet("color: #666; font-size: 16px; font-family: monospace; padding: 2px;");
+        if (!m_isPlaying) {
+            m_previewPlayBtn->setEnabled(false);
+        }
+    }
 }
 
 QString MotionBuilderPage::formatTime(double seconds)
@@ -828,6 +926,267 @@ void MotionBuilderPage::onPlayMotion()
     QMessageBox::information(this, "재생", "재생 기능은 엔진 연결 시 활성화됩니다.");
 }
 
+void MotionBuilderPage::onPlayPreview()
+{
+    // 타임라인에 데이터가 있는지 확인
+    if (m_timelineItems.isEmpty()) {
+        QMessageBox::information(this, "알림", "재생할 데이터가 없습니다. 타임라인에 세션을 추가하세요.");
+        return;
+    }
+    
+    // 타임라인 데이터를 모션으로 변환
+    MotionData motion = buildMotionFromTimeline();
+    
+    if (motion.axisMotions.isEmpty()) {
+        QMessageBox::information(this, "알림", "재생할 데이터가 없습니다.");
+        return;
+    }
+    
+    // 세션 관리자에 모션 추가 (임시 모션으로 저장)
+    if (m_sessionMgr) {
+        m_sessionMgr->addMotion(motion);
+    }
+    
+    // 재생 시작
+    if (m_engine && m_sessionMgr) {
+        m_isPlaying = true;
+        m_currentMotionId = motion.motionId;
+        m_playbackElapsed = 0.0;
+        m_playbackDuration = motion.totalDuration;
+        m_previewPlayBtn->setEnabled(false);
+        m_previewStopBtn->setEnabled(true);
+        m_previewStatusLabel->setText("재생 중...");
+        m_previewStatusLabel->setStyleSheet("color: #2196F3; font-size: 14px; font-weight: bold; padding: 4px;");
+        
+        // 재생 시작 시 타이머 레이블 초기화
+        m_previewTimerLabel->setText("0:00.0");
+        m_previewTimerLabel->setStyleSheet("color: #2196F3; font-size: 16px; font-family: monospace; padding: 2px;");
+        
+        // 재생 시작 전 모든 축 초기화
+        if (m_axisModel) {
+            for (int i = 0; i < m_axisModel->count(); ++i) {
+                const auto &axis = m_axisModel->getAxis(i);
+                int axisNum = axis.axisNumber;
+                
+                // 모션에 해당 축 데이터가 있는지 확인
+                if (motion.axisMotions.contains(axisNum) && !motion.axisMotions[axisNum].isEmpty()) {
+                    // 첫 위치 계산
+                    const QVector<EditingPoint> &points = motion.axisMotions[axisNum];
+                    double initialPosition = points.first().position;
+                    
+                    // 모터 상태 초기화
+                    MotorState state;
+                    state.axisNumber = axisNum;
+                    state.currentPosition = initialPosition;
+                    state.targetPosition = initialPosition;
+                    state.currentVelocity = 30.0;
+                    state.currentTorque = 0.0;
+                    state.enabled = true;
+                    state.controlMode = ControlMode::Position;
+                    state.isMoving = false;
+                    m_motorStates[axisNum] = state;
+                    
+                    // 초기 위치로 이동
+                    double velocity = 30.0;
+                    m_engine->moveAbsolute(axisNum, initialPosition, velocity);
+                }
+            }
+        }
+        
+        // 재생 타이머 시작
+        m_playbackTimer->start();
+        
+        // 재생 시작 직후 모든 축의 초기 위치를 UI에 즉시 반영
+        // 타이머 시작 후 약간의 지연을 두어 상태가 확실히 업데이트되도록 함
+        QTimer::singleShot(50, this, [this, motion]() {
+            if (m_axisModel) {
+                for (int i = 0; i < m_axisModel->count(); ++i) {
+                    const auto &axis = m_axisModel->getAxis(i);
+                    int axisNum = axis.axisNumber;
+                    
+                    // 모션에 해당 축 데이터가 있는지 확인
+                    if (motion.axisMotions.contains(axisNum) && !motion.axisMotions[axisNum].isEmpty()) {
+                        if (m_motorStates.contains(axisNum)) {
+                            // 모터 상태 변경 시그널 발생 (UI 업데이트 보장)
+                            emit motorStateChanged(axisNum, m_motorStates[axisNum]);
+                        }
+                    }
+                }
+            }
+        });
+        
+        // 시간바 초기화
+        if (m_motionPreview) {
+            m_motionPreview->setCurrentTime(0.0);
+        }
+        
+        // 엔진에 재생 요청
+        m_engine->startPlayback(motion.motionId);
+    }
+}
+
+void MotionBuilderPage::onStopPlayback()
+{
+    // 재생 중이면 재생 정지
+    if (m_isPlaying) {
+        m_isPlaying = false;
+        m_playbackTimer->stop();
+        m_previewPlayBtn->setEnabled(true);
+        m_previewStopBtn->setEnabled(false);
+        m_previewStatusLabel->setText("재생 정지");
+        m_previewStatusLabel->setStyleSheet("color: #FF9800; font-size: 14px; font-weight: bold; padding: 4px;");
+        
+        // 재생 정지 시 엔진에 정지 명령
+        if (m_engine) {
+            m_engine->stopPlayback();
+        }
+        
+        // 총 시간 표시로 복원
+        if (m_playbackDuration > 0) {
+            int min = static_cast<int>(m_playbackDuration) / 60;
+            int sec = static_cast<int>(m_playbackDuration) % 60;
+            int tenth = static_cast<int>(m_playbackDuration * 10) % 10;
+            m_previewTimerLabel->setText(QString("%1:%2.%3").arg(min, 2, 10, QChar('0')).arg(sec, 2, 10, QChar('0')).arg(tenth));
+            m_previewTimerLabel->setStyleSheet("color: #4CAF50; font-size: 16px; font-family: monospace; padding: 2px;");
+        } else {
+            m_previewTimerLabel->setText("0:00.0");
+            m_previewTimerLabel->setStyleSheet("color: #666; font-size: 16px; font-family: monospace; padding: 2px;");
+        }
+        
+        // 시간바 업데이트
+        if (m_motionPreview) {
+            m_motionPreview->setCurrentTime(m_playbackElapsed);
+        }
+    }
+}
+
+void MotionBuilderPage::onPlaybackTimer()
+{
+    if (!m_isPlaying || !m_sessionMgr || m_currentMotionId.isEmpty()) {
+        m_playbackTimer->stop();
+        return;
+    }
+    
+    // 재생 시간 업데이트
+    m_playbackElapsed += 0.016;  // 약 16ms (60fps)
+    
+    // 재생 경과 시간을 레이블에 표시
+    int min = static_cast<int>(m_playbackElapsed) / 60;
+    int sec = static_cast<int>(m_playbackElapsed) % 60;
+    int tenth = static_cast<int>(m_playbackElapsed * 10) % 10;
+    m_previewTimerLabel->setText(QString("%1:%2.%3").arg(min, 2, 10, QChar('0')).arg(sec, 2, 10, QChar('0')).arg(tenth));
+    m_previewTimerLabel->setStyleSheet("color: #2196F3; font-size: 16px; font-family: monospace; padding: 2px;");
+    
+    // 재생 완료 체크
+    if (m_playbackElapsed >= m_playbackDuration) {
+        m_playbackElapsed = m_playbackDuration;
+        m_isPlaying = false;
+        m_playbackTimer->stop();
+        m_previewPlayBtn->setEnabled(true);
+        m_previewStopBtn->setEnabled(false);
+        m_previewStatusLabel->setText("재생 완료");
+        m_previewStatusLabel->setStyleSheet("color: #4CAF50; font-size: 14px; font-weight: bold; padding: 4px;");
+        
+        // 재생 완료 시 총 시간 표시로 복원
+        if (m_playbackDuration > 0) {
+            int min = static_cast<int>(m_playbackDuration) / 60;
+            int sec = static_cast<int>(m_playbackDuration) % 60;
+            int tenth = static_cast<int>(m_playbackDuration * 10) % 10;
+            m_previewTimerLabel->setText(QString("%1:%2.%3").arg(min, 2, 10, QChar('0')).arg(sec, 2, 10, QChar('0')).arg(tenth));
+            m_previewTimerLabel->setStyleSheet("color: #4CAF50; font-size: 16px; font-family: monospace; padding: 2px;");
+        }
+        
+        // 재생 완료 시 시간바를 마지막 위치로 이동
+        if (m_motionPreview) {
+            m_motionPreview->setCurrentTime(m_playbackDuration);
+        }
+        return;
+    }
+    
+    // 시간바 업데이트
+    if (m_motionPreview) {
+        m_motionPreview->setCurrentTime(m_playbackElapsed);
+    }
+    
+    // 모션 데이터 가져오기
+    MotionData *motion = m_sessionMgr->getMotion(m_currentMotionId);
+    if (!motion || !m_axisModel || !m_engine) return;
+    
+    // 각 축의 현재 시간 위치 계산 및 모터 제어
+    for (int i = 0; i < m_axisModel->count(); ++i) {
+        const auto &axis = m_axisModel->getAxis(i);
+        int axisNum = axis.axisNumber;
+        
+        // 모션에 해당 축 데이터가 있는지 확인
+        if (!motion->axisMotions.contains(axisNum)) {
+            continue;
+        }
+        
+        const QVector<EditingPoint> &points = motion->axisMotions[axisNum];
+        if (points.isEmpty()) {
+            continue;
+        }
+        
+        if (!motion->axisEnabled.value(axisNum, true)) {
+            continue;
+        }
+        
+        // 현재 시간의 위치 계산 (보간)
+        double targetPosition = MotionData::interpolatePosition(points, m_playbackElapsed);
+        
+        // 모터 상태 업데이트
+        MotorState state;
+        if (m_motorStates.contains(axisNum)) {
+            state = m_motorStates[axisNum];
+        } else {
+            state.axisNumber = axisNum;
+            state.enabled = true;
+            state.controlMode = ControlMode::Position;
+        }
+        
+        double oldPosition = state.currentPosition;
+        state.currentPosition = targetPosition;
+        state.targetPosition = targetPosition;
+        state.isMoving = (qAbs(oldPosition - targetPosition) > 0.0001);
+        state.currentVelocity = 30.0;  // 기본 속도
+        m_motorStates[axisNum] = state;
+        
+        // 모터 제어 (항상 실행)
+        double velocity = 30.0;  // 기본 속도 (deg/s)
+        m_engine->moveAbsolute(axisNum, targetPosition, velocity);
+        
+        // 모터 상태 변경 시그널 발생 (타이머 샘플링 주기마다 업데이트)
+        emit motorStateChanged(axisNum, state);
+    }
+}
+
+void MotionBuilderPage::onSystemStateChanged(SystemState state)
+{
+    // 재생 중이었는데 Ready 상태로 변경되면 재생 완료로 간주
+    if (m_isPlaying && state == SystemState::Ready) {
+        m_isPlaying = false;
+        m_playbackTimer->stop();
+        m_previewPlayBtn->setEnabled(true);
+        m_previewStopBtn->setEnabled(false);
+        m_previewStatusLabel->setText("재생 완료");
+        m_previewStatusLabel->setStyleSheet("color: #4CAF50; font-size: 14px; font-weight: bold; padding: 4px;");
+        
+        // 재생 완료 시 총 시간 표시로 복원
+        if (m_playbackDuration > 0) {
+            int min = static_cast<int>(m_playbackDuration) / 60;
+            int sec = static_cast<int>(m_playbackDuration) % 60;
+            int tenth = static_cast<int>(m_playbackDuration * 10) % 10;
+            m_previewTimerLabel->setText(QString("%1:%2.%3").arg(min, 2, 10, QChar('0')).arg(sec, 2, 10, QChar('0')).arg(tenth));
+            m_previewTimerLabel->setStyleSheet("color: #4CAF50; font-size: 16px; font-family: monospace; padding: 2px;");
+        }
+        
+        // 재생 완료 시 시간바를 마지막 위치로 이동
+        if (m_motionPreview) {
+            m_motionPreview->setCurrentTime(m_playbackDuration);
+        }
+    }
+}
+
 void MotionBuilderPage::updateMotionPreview()
 {
     if (!m_motionPreview || !m_axisModel) return;
@@ -841,7 +1200,13 @@ void MotionBuilderPage::updateMotionPreview()
                   return a.startTime < b.startTime;
               });
 
-    // 각 타임라인 항목의 데이터를 프리뷰에 추가
+    // 축별로 모든 타임라인 항목의 포인트를 수집
+    QMap<int, QVector<QPair<double, double>>> axisPoints;  // 축별 포인트 수집
+    QMap<int, QVector<QPair<double, double>>> axisOriginalPoints;  // P2P 원본 포인트
+    QMap<int, QString> axisNames;  // 축 이름
+    QMap<int, bool> axisIsP2P;  // P2P 데이터인지 여부
+
+    // 각 타임라인 항목의 데이터를 수집
     for (const auto &item : sortedItems) {
         if (!m_sessionMgr) continue;
 
@@ -853,25 +1218,65 @@ void MotionBuilderPage::updateMotionPreview()
                 int axisNum = it.key();
                 QString axisName = m_axisModel ? QString("축 %1").arg(axisNum) : QString("Axis %1").arg(axisNum);
                 
-                QVector<QPair<double, double>> points;
-                for (const auto &pt : it.value()) {
-                    points.append(qMakePair(pt.absoluteTime + item.startTime, pt.position));
+                if (!axisNames.contains(axisNum)) {
+                    axisNames[axisNum] = axisName;
+                    axisIsP2P[axisNum] = true;
                 }
                 
-                m_motionPreview->setP2PData(axisNum, axisName, points);
+                // 포인트 수집 (시간 오프셋 적용)
+                for (const auto &pt : it.value()) {
+                    axisPoints[axisNum].append(qMakePair(pt.absoluteTime + item.startTime, pt.position));
+                }
+                
+                // 원본 포인트 수집 (P2P의 경우)
+                if (session->originalP2PData.contains(axisNum)) {
+                    for (const auto &pt : session->originalP2PData[axisNum]) {
+                        axisOriginalPoints[axisNum].append(qMakePair(pt.absoluteTime + item.startTime, pt.position));
+                    }
+                }
             }
         } else if (item.type == RecordingMode::MIDI) {
             for (auto it = session->midiData.constBegin(); it != session->midiData.constEnd(); ++it) {
                 int axisNum = it.key();
                 QString axisName = m_axisModel ? QString("축 %1").arg(axisNum) : QString("Axis %1").arg(axisNum);
                 
-                QVector<QPair<double, double>> points;
-                for (const auto &sample : it.value()) {
-                    points.append(qMakePair(sample.timestamp + item.startTime, sample.analogValue));
+                if (!axisNames.contains(axisNum)) {
+                    axisNames[axisNum] = axisName;
+                    axisIsP2P[axisNum] = false;
                 }
                 
-                m_motionPreview->setSessionData(axisNum, axisName, points);
+                // 포인트 수집 (시간 오프셋 적용)
+                for (const auto &sample : it.value()) {
+                    axisPoints[axisNum].append(qMakePair(sample.timestamp + item.startTime, sample.analogValue));
+                }
             }
+        }
+    }
+
+    // 수집한 데이터를 시간 순으로 정렬하고 프리뷰에 설정
+    for (auto it = axisPoints.constBegin(); it != axisPoints.constEnd(); ++it) {
+        int axisNum = it.key();
+        QVector<QPair<double, double>> sortedPoints = it.value();
+        
+        // 시간 순으로 정렬
+        std::sort(sortedPoints.begin(), sortedPoints.end(),
+                  [](const QPair<double, double> &a, const QPair<double, double> &b) {
+                      return a.first < b.first;
+                  });
+        
+        QString axisName = axisNames.value(axisNum, QString("Axis %1").arg(axisNum));
+        
+        if (axisIsP2P.value(axisNum, false)) {
+            // P2P 데이터
+            QVector<QPair<double, double>> sortedOriginalPoints = axisOriginalPoints.value(axisNum);
+            std::sort(sortedOriginalPoints.begin(), sortedOriginalPoints.end(),
+                      [](const QPair<double, double> &a, const QPair<double, double> &b) {
+                          return a.first < b.first;
+                      });
+            m_motionPreview->setP2PData(axisNum, axisName, sortedPoints, sortedOriginalPoints);
+        } else {
+            // MIDI 데이터
+            m_motionPreview->setSessionData(axisNum, axisName, sortedPoints);
         }
     }
 

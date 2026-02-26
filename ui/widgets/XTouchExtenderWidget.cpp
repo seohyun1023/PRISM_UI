@@ -542,7 +542,7 @@ void XTouchExtenderWidget::drawMotorFader(QPainter &painter, int x, int y, int w
         // 주요 눈금에 위치값 라벨 표시 (상단=max, 중앙=center, 하단=min)
         if (major) {
             double tickPos = limitMax - (range * i / numTicks);
-            QString label = QString::number(tickPos, 'f', 1);
+            QString label = QString::number(tickPos, 'f', 2);
             painter.setPen(QColor(170, 170, 178, 180));
             painter.drawText(QRect(x + w + 2, ty - 5, 30, 10), Qt::AlignLeft | Qt::AlignVCenter, label);
         }

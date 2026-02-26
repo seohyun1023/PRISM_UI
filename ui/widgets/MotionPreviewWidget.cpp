@@ -3,6 +3,7 @@
 #include <QPainterPath>
 #include <QLinearGradient>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QtMath>
 #include <QSet>
 #include <algorithm>
@@ -102,6 +103,8 @@ void MotionPreviewWidget::clearAll()
     m_tracks.clear();
     m_elapsed = 0.0;
     m_recording = false;
+    m_yScaleFactor = 1.0;  // 스케일 리셋
+    m_yCenter = 0.0;
     update();
 }
 
@@ -335,6 +338,58 @@ void MotionPreviewWidget::mousePressEvent(QMouseEvent *event)
     QWidget::mousePressEvent(event);
 }
 
+// ── 휠 이벤트 (스케일 변경) ────────────────────────
+void MotionPreviewWidget::wheelEvent(QWheelEvent *event)
+{
+    if (event->modifiers() & Qt::ShiftModifier) {
+        // SHIFT + 스크롤: X축 스케일 변경 (시간 범위)
+        double delta = event->angleDelta().y() / 120.0;  // 일반적으로 120 = 1단계
+        double scaleFactor = 1.0 + delta * 0.1;  // 10%씩 변경
+        
+        double newDuration = m_visibleDuration * scaleFactor;
+        // 최소 1초, 최대 300초로 제한
+        newDuration = qBound(1.0, newDuration, 300.0);
+        
+        if (qAbs(newDuration - m_visibleDuration) > 0.1) {
+            m_visibleDuration = newDuration;
+            update();
+        }
+        event->accept();
+    } else if (event->modifiers() & Qt::ControlModifier) {
+        // CTRL + 스크롤: Y축 스케일 변경 (위치 범위)
+        double delta = event->angleDelta().y() / 120.0;
+        double scaleFactor = 1.0 + delta * 0.1;  // 10%씩 변경
+        
+        // 현재 데이터 범위 계산 (Y축 중앙값 업데이트용)
+        double globalMin = 1e18, globalMax = -1e18;
+        bool hasAnyData = false;
+        for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+            for (const auto &s : it.value().samples) {
+                hasAnyData = true;
+                if (s.second < globalMin) globalMin = s.second;
+                if (s.second > globalMax) globalMax = s.second;
+            }
+        }
+        
+        if (hasAnyData) {
+            // 첫 번째 스케일 변경 시 중앙값 설정
+            if (m_yScaleFactor == 1.0) {
+                m_yCenter = (globalMin + globalMax) / 2.0;
+            }
+            
+            // 스케일 팩터 업데이트 (0.1 ~ 10.0 범위로 제한)
+            m_yScaleFactor *= scaleFactor;
+            m_yScaleFactor = qBound(0.1, m_yScaleFactor, 10.0);
+            
+            update();
+        }
+        event->accept();
+    } else {
+        // 다른 키 조합이면 기본 동작
+        QWidget::wheelEvent(event);
+    }
+}
+
 // ── 페인트 ─────────────────────────────────────────
 void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
 {
@@ -467,6 +522,15 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
         double range = globalMax - globalMin;
         globalMin -= range * marginRatio;
         globalMax += range * marginRatio;
+    }
+    
+    // Y축 스케일 팩터 적용
+    if (m_yScaleFactor != 1.0 && hasAnyData) {
+        double center = m_yCenter;
+        double range = globalMax - globalMin;
+        double newRange = range / m_yScaleFactor;  // 스케일 팩터가 작을수록 범위가 작아짐 (확대)
+        globalMin = center - newRange / 2.0;
+        globalMax = center + newRange / 2.0;
     }
 
     // ── Y축 라벨 ──

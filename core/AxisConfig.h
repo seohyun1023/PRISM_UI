@@ -22,6 +22,12 @@ enum class StopErrorLevel {
     AutoRetry = 3        // 자동 재시도: 일정 횟수 재시도 후 정지
 };
 
+// 센서 방향 열거형
+enum class SensorDirection {
+    CW = 0,   // 시계방향 (Clockwise)
+    CCW = 1   // 반시계방향 (Counter-Clockwise)
+};
+
 // 축 설정 데이터 모델
 struct AxisConfig {
     QString axisName;           // 모터축 이름
@@ -30,6 +36,7 @@ struct AxisConfig {
     double gearRatio = 1.0;     // 감속비
 
     bool sensorEnabled = false;     // 센서 사용 유무
+    SensorDirection sensorDirection = SensorDirection::CW;  // 센서 방향 (CW/CCW)
     ControlMode controlMode = ControlMode::Position;  // 제어 모드 (속도, 위치, 토크)
     StopErrorLevel stopErrorLevel = StopErrorLevel::ResetOnRestart;  // 에러 제어
     int initOrder = 0;              // 초기화 순서
@@ -51,6 +58,9 @@ struct AxisConfig {
     static QString stopErrorLevelToString(StopErrorLevel level);
     static StopErrorLevel stopErrorLevelFromString(const QString &str);
     static QString stopErrorLevelDescription(StopErrorLevel level);
+    
+    static QString sensorDirectionToString(SensorDirection dir);
+    static SensorDirection sensorDirectionFromString(const QString &str);
 };
 
 // 축 설정 리스트를 관리하는 모델

@@ -81,8 +81,8 @@ EngineClient::EngineClient(QObject *parent)
             
             int currentStepNum = static_cast<int>(currentStep);
             
-            // 진행률 증가 (MoveToInitial 단계는 시간 기반으로 별도 관리)
-            if (currentStep != InitStep::MoveToInitial) {
+            // 진행률 증가 (MoveToInitial와 BrakeRelease 단계는 시간 기반으로 별도 관리)
+            if (currentStep != InitStep::MoveToInitial && currentStep != InitStep::BrakeRelease) {
                 // 통신확인 + 모터응답확인은 동시 진행이므로 2배속
                 if (currentStep == InitStep::CommunicationCheck) {
                     progress += 2.38; // 두 단계 동시 진행 → 2배속
@@ -97,112 +97,52 @@ EngineClient::EngineClient(QObject *parent)
                 if (progress >= 28.6) { // 통신확인+모터응답확인 동시 완료
                     currentStep = InitStep::BrakeRelease;
                     progress = 28.6;
+                    // 브레이크 해제 시작 시간 기록
+                    m_simBrakeStartTime[axisNum] = QDateTime::currentMSecsSinceEpoch();
                     emit initProgressUpdated(axisNum, static_cast<int>(InitStep::BrakeRelease), progress);
                 }
             } else if (currentStep == InitStep::MotorResponseCheck) {
                 // 동시 진행으로 인해 이 상태에 진입하지 않지만, 안전을 위해 처리
                 currentStep = InitStep::BrakeRelease;
                 progress = 28.6;
+                // 브레이크 해제 시작 시간 기록
+                m_simBrakeStartTime[axisNum] = QDateTime::currentMSecsSinceEpoch();
             } else if (currentStep == InitStep::BrakeRelease) {
-                if (progress >= 42.9) {
-                    if (sensorEnabled) {
-                        currentStep = InitStep::SensorCheck;
-                    } else {
-                        // 센서 미사용 시 센서확인과 원점이동 건너뛰기
-                        currentStep = InitStep::MoveToInitial;
-                        progress = 57.2;
-                    }
-                    emit initProgressUpdated(axisNum, currentStepNum, progress);
+                // 브레이크 해제 시작 시간이 없으면 기록
+                if (!m_simBrakeStartTime.contains(axisNum)) {
+                    m_simBrakeStartTime[axisNum] = QDateTime::currentMSecsSinceEpoch();
                 }
-            } else if (currentStep == InitStep::SensorCheck) {
-                if (progress >= 57.2) {
-                    currentStep = InitStep::Homing;
-                    progress = 57.2;
-                    emit initProgressUpdated(axisNum, currentStepNum, progress);
-                }
-            } else if (currentStep == InitStep::Homing) {
-                if (progress >= 71.5) {
+                
+                // 각 축의 브레이크 지연시간에 따라 대기
+                double brakeDelayMs = m_simBrakeDelayMs.value(axisNum, 0.0);
+                qint64 elapsed = QDateTime::currentMSecsSinceEpoch() - m_simBrakeStartTime[axisNum];
+                
+                // 지연시간이 지났는지 확인
+                if (elapsed >= static_cast<qint64>(brakeDelayMs)) {
+                    // 브레이크 해제 완료, 강제 초기화 단계로 진행
                     currentStep = InitStep::MoveToInitial;
-                    progress = 71.5;
+                    progress = 50.0;
                     emit initProgressUpdated(axisNum, currentStepNum, progress);
+                } else {
+                    // 지연시간 동안 진행률 업데이트 (28.6 ~ 50.0 사이)
+                    double delayProgress = 28.6 + (21.4 * (elapsed / brakeDelayMs));
+                    progress = qMin(delayProgress, 50.0);
                 }
             } else if (currentStep == InitStep::MoveToInitial) {
-                // === MoveToInitial: 실제 모터에 moveAbsolute 명령 전송 ===
-                // 최초 진입 시 한 번만 명령 전송
+                // === 강제 초기화: 현재 위치에서 바로 초기화 완료 (이동 없음) ===
+                // 최초 진입 시 한 번만 처리
                 if (!m_simMoveCommandSent.value(axisNum, false)) {
                     m_simMoveCommandSent[axisNum] = true;
-                    m_simMoveStartTime[axisNum] = QDateTime::currentMSecsSinceEpoch();
                     
-                    // 현재 위치 가져오기
+                    // 현재 위치 가져오기 (이동 없이 현재 위치 유지)
                     double currentPos = m_motorStates.contains(axisNum) 
                         ? m_motorStates[axisNum].currentPosition : 0.0;
-                    m_simMoveStartPos[axisNum] = currentPos;
                     
-                    // AxisConfig에서 초기 위치(목표) 가져오기
-                    double targetPos = 0.0;
-                    if (m_axisConfigModel) {
-                        for (int j = 0; j < m_axisConfigModel->count(); ++j) {
-                            const auto &axis = m_axisConfigModel->getAxis(j);
-                            if (axis.axisNumber == axisNum) {
-                                targetPos = axis.initialPosition;
-                                break;
-                            }
-                        }
-                    }
-                    m_simMoveTargetPos[axisNum] = targetPos;
-                    
-                    // 거리에 관계없이 5초에 도달하도록 속도 계산
-                    double distance = qAbs(targetPos - currentPos);
-                    double velocity = (distance > 0.0001) 
-                        ? (distance / INIT_MOVE_DURATION_SEC) : 1.0;
-                    
-                    // 실제 모터에 moveAbsolute 속도 명령 전송
-                    sendMessage(Protocol::createMoveAbsolute(axisNum, targetPos, velocity));
-                    
-                    // 모터 상태: 이동 시작
-                    if (m_motorStates.contains(axisNum)) {
-                        m_motorStates[axisNum].isMoving = true;
-                        m_motorStates[axisNum].targetPosition = targetPos;
-                        m_motorStates[axisNum].targetVelocity = velocity;
-                        m_motorStates[axisNum].direction = (targetPos >= currentPos) 
-                            ? MoveDirection::Forward : MoveDirection::Backward;
-                        emit motorStateUpdated(axisNum, m_motorStates[axisNum]);
-                    }
-                }
-                
-                // 경과 시간 기반으로 위치 보간 (5초간)
-                qint64 elapsed = QDateTime::currentMSecsSinceEpoch() - m_simMoveStartTime[axisNum];
-                double elapsedSec = elapsed / 1000.0;
-                double t = qMin(elapsedSec / INIT_MOVE_DURATION_SEC, 1.0); // 0.0 ~ 1.0
-                
-                double startPos = m_simMoveStartPos[axisNum];
-                double targetPos = m_simMoveTargetPos[axisNum];
-                double interpolatedPos = startPos + (targetPos - startPos) * t;
-                double currentVelocity = (t < 1.0) 
-                    ? qAbs(targetPos - startPos) / INIT_MOVE_DURATION_SEC : 0.0;
-                
-                // 진행률: MoveToInitial 구간을 5초에 걸쳐 진행
-                double moveStartProgress = sensorEnabled ? 71.5 : 57.2;
-                double moveEndProgress = 85.8;
-                progress = moveStartProgress + (moveEndProgress - moveStartProgress) * t;
-                
-                // 모터 상태 업데이트 (시뮬레이션)
-                if (m_motorStates.contains(axisNum)) {
-                    m_motorStates[axisNum].currentPosition = interpolatedPos;
-                    m_motorStates[axisNum].currentVelocity = currentVelocity;
-                    emit motorStateUpdated(axisNum, m_motorStates[axisNum]);
-                }
-                
-                // 5초 경과 → 이동 완료
-                if (t >= 1.0) {
-                    currentStep = InitStep::Ready;
-                    progress = 100.0;
-                    
-                    // 모터 상태를 초기 위치로 최종 업데이트
+                    // 현재 위치를 초기 위치로 설정 (강제 초기화)
                     MotorState mState;
                     mState.axisNumber = axisNum;
-                    mState.currentPosition = targetPos;
-                    mState.targetPosition = targetPos;
+                    mState.currentPosition = currentPos;
+                    mState.targetPosition = currentPos;
                     mState.currentVelocity = 0.0;
                     mState.currentTorque = 0.0;
                     mState.enabled = true;
@@ -213,6 +153,9 @@ EngineClient::EngineClient(QObject *parent)
                     m_motorStates[axisNum] = mState;
                     emit motorStateUpdated(axisNum, mState);
                     
+                    // 즉시 초기화 완료
+                    currentStep = InitStep::Ready;
+                    progress = 100.0;
                     emit initProgressUpdated(axisNum, static_cast<int>(InitStep::Ready), 100.0);
                     emit initCompleted(axisNum);
                 }
@@ -233,6 +176,8 @@ EngineClient::EngineClient(QObject *parent)
             m_simInitOptions.clear();
             m_simInitSensorEnabled.clear();
             m_simInitOrder.clear();
+            m_simBrakeDelayMs.clear();
+            m_simBrakeStartTime.clear();
             m_simMoveStartPos.clear();
             m_simMoveTargetPos.clear();
             m_simMoveStartTime.clear();
@@ -324,8 +269,10 @@ void EngineClient::moveAbsolute(int axisNumber, double position, double velocity
     // (실제 모터는 엔진이 응답으로 위치를 보내줍니다)
     // ============================================
     if (m_motorStates.contains(axisNumber)) {
-        m_motorStates[axisNumber].currentPosition = position;
-        m_motorStates[axisNumber].targetPosition = position;
+        // 모터 각도는 소수점 둘째 자리까지만 사용
+        double roundedPosition = qRound(position * 100.0) / 100.0;
+        m_motorStates[axisNumber].currentPosition = roundedPosition;
+        m_motorStates[axisNumber].targetPosition = roundedPosition;
         m_motorStates[axisNumber].currentVelocity = velocity;
         m_motorStates[axisNumber].isMoving = false;
         emit motorStateUpdated(axisNumber, m_motorStates[axisNumber]);
@@ -685,6 +632,8 @@ void EngineClient::simulateInitAll(const QJsonArray &sequence, const InitOptions
     m_simInitOptions.clear();
     m_simInitSensorEnabled.clear();
     m_simInitOrder.clear();
+    m_simBrakeDelayMs.clear();
+    m_simBrakeStartTime.clear();
     m_simMoveStartPos.clear();
     m_simMoveTargetPos.clear();
     m_simMoveStartTime.clear();
@@ -700,21 +649,24 @@ void EngineClient::simulateInitAll(const QJsonArray &sequence, const InitOptions
         m_simInitProgress[axisNum] = 0.0;
         m_simInitOptions[axisNum] = options;
         
-        // AxisConfig에서 센서 정보 및 초기화 순서 가져오기
+        // AxisConfig에서 센서 정보, 초기화 순서, 브레이크 지연시간 가져오기
         bool sensorEnabled = false;
         int initOrder = 0;
+        double brakeDelayMs = 0.0;
         if (m_axisConfigModel) {
             for (int i = 0; i < m_axisConfigModel->count(); ++i) {
                 const auto &axis = m_axisConfigModel->getAxis(i);
                 if (axis.axisNumber == axisNum) {
                     sensorEnabled = axis.sensorEnabled;
                     initOrder = axis.initOrder;
+                    brakeDelayMs = axis.brakeDelayMs;
                     break;
                 }
             }
         }
         m_simInitSensorEnabled[axisNum] = sensorEnabled;
         m_simInitOrder[axisNum] = initOrder;
+        m_simBrakeDelayMs[axisNum] = brakeDelayMs;
     }
     
     // 시뮬레이션 시작

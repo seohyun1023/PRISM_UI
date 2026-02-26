@@ -7,6 +7,7 @@
 #include <QPair>
 #include <QColor>
 #include <QTimer>
+#include <QWheelEvent>
 
 /**
  * @class MotionPreviewWidget
@@ -85,6 +86,7 @@ signals:
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
 
 private:
     struct AxisTrack {
@@ -101,6 +103,8 @@ private:
     double m_visibleDuration = 15.0;  // 화면에 보이는 시간 범위(초)
     double m_currentTime = 0.0;  // 현재 시간 위치 (재생 헤드)
     InterpolationType m_interpolationType = Cubic;  // 기본값: 3차 곡선
+    double m_yScaleFactor = 1.0;  // Y축 스케일 팩터 (1.0 = 자동, < 1.0 = 확대, > 1.0 = 축소)
+    double m_yCenter = 0.0;  // Y축 중앙값 (스케일 변경 시 기준점)
 
     // 축별 자동 색상
     static const QVector<QColor>& defaultColors();

@@ -27,7 +27,7 @@ void LogErrorPanel::setupUi()
     connect(m_collapseButton, &QPushButton::clicked, this, [this]() {
         m_collapsed = !m_collapsed;
         m_tabWidget->setVisible(!m_collapsed);
-        setFixedHeight(m_collapsed ? 32 : 200);
+        setFixedHeight(m_collapsed ? 32 : 150);
     });
 
     m_filterCombo = new QComboBox(this);
@@ -92,7 +92,7 @@ void LogErrorPanel::setupUi()
     m_tabWidget->addTab(m_logTable, "로그");
 
     mainLayout->addWidget(m_tabWidget);
-    setFixedHeight(200);
+    setFixedHeight(150);
     setStyleSheet("background-color: #1e1e1e;");
 }
 

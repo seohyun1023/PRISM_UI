@@ -43,6 +43,7 @@ private:
     QComboBox *m_typeCombo;
     QDoubleSpinBox *m_gearRatioSpin;
     QCheckBox *m_sensorCheck;
+    QComboBox *m_sensorDirectionCombo;
     QComboBox *m_controlModeCombo;
     QComboBox *m_stopErrorLevelCombo;
     QSpinBox *m_initOrderSpin;

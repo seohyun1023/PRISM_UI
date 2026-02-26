@@ -135,7 +135,8 @@ ProtocolMessage Protocol::createMoveAbsolute(int axisNumber, double position, do
     msg.type = MessageType::CMD_MOVE_ABSOLUTE;
     msg.requestId = generateRequestId();
     msg.payload["axisNumber"] = axisNumber;
-    msg.payload["position"] = position;
+    // 모터 각도는 소수점 둘째 자리까지만 사용
+    msg.payload["position"] = qRound(position * 100.0) / 100.0;
     msg.payload["velocity"] = velocity;
     return msg;
 }

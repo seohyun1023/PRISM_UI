@@ -124,6 +124,8 @@ private:
     QMap<int, InitOptions> m_simInitOptions;  // 각 축의 초기화 옵션
     QMap<int, bool> m_simInitSensorEnabled;  // 각 축의 센서 사용 여부
     QMap<int, int> m_simInitOrder;            // 각 축의 초기화 순서 (initOrder)
+    QMap<int, double> m_simBrakeDelayMs;      // 각 축의 브레이크 지연 시간 (ms)
+    QMap<int, qint64> m_simBrakeStartTime;    // 각 축의 브레이크 해제 시작 시간 (ms)
     
     // MoveToInitial 단계 이동 추적용
     QMap<int, double> m_simMoveStartPos;      // 이동 시작 위치

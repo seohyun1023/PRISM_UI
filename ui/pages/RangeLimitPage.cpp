@@ -496,9 +496,11 @@ void RangeLimitPage::setupUi()
     m_axisTable = new QTableWidget(this);
     m_axisTable->setColumnCount(4);
     m_axisTable->setHorizontalHeaderLabels({"#", "이름", "Min", "Max"});
-    m_axisTable->horizontalHeader()->setStretchLastSection(true);
+    m_axisTable->horizontalHeader()->setStretchLastSection(false);
     m_axisTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_axisTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_axisTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    m_axisTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_axisTable->verticalHeader()->setVisible(false);
     m_axisTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_axisTable->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -535,43 +537,30 @@ void RangeLimitPage::setupUi()
     auto *stateGroup = new QGroupBox("실시간 상태", this);
     stateGroup->setStyleSheet(groupStyle);
     auto *stateInnerLayout = new QVBoxLayout(stateGroup);
-    stateInnerLayout->setSpacing(10);
+    stateInnerLayout->setSpacing(8);
 
-    // 위치/속도 카드 가로 배치
-    auto *cardsLayout = new QHBoxLayout();
-    cardsLayout->setSpacing(12);
-
-    // 위치 카드
-    auto *posCard = new QWidget(this);
-    posCard->setStyleSheet("background: #252525; border: 1px solid #444; border-radius: 6px; padding: 8px;");
-    auto *posCardLayout = new QVBoxLayout(posCard);
-    posCardLayout->setContentsMargins(12, 8, 12, 8);
-    auto *posTitle = new QLabel("현재 위치", this);
-    posTitle->setStyleSheet(labelStyle);
-    posTitle->setAlignment(Qt::AlignCenter);
+    // 현재 위치와 현재 토크를 한 줄에 나란히 배치
+    auto *statusRow = new QHBoxLayout();
+    statusRow->setSpacing(16);
+    
+    auto *posLabel = new QLabel("현재 위치:", this);
+    posLabel->setStyleSheet(labelStyle);
     m_currentPosLabel = new QLabel("--", this);
-    m_currentPosLabel->setStyleSheet("font-size: 28px; font-weight: bold; color: #4CAF50; padding: 4px 0;");
-    m_currentPosLabel->setAlignment(Qt::AlignCenter);
-    posCardLayout->addWidget(posTitle);
-    posCardLayout->addWidget(m_currentPosLabel);
-    cardsLayout->addWidget(posCard, 1);
-
-    // 토크 카드
-    auto *torqueCard = new QWidget(this);
-    torqueCard->setStyleSheet("background: #252525; border: 1px solid #444; border-radius: 6px; padding: 8px;");
-    auto *torqueCardLayout = new QVBoxLayout(torqueCard);
-    torqueCardLayout->setContentsMargins(12, 8, 12, 8);
-    auto *torqueTitle = new QLabel("현재 토크", this);
-    torqueTitle->setStyleSheet(labelStyle);
-    torqueTitle->setAlignment(Qt::AlignCenter);
+    m_currentPosLabel->setStyleSheet("font-size: 16px; font-weight: bold; color: #4CAF50; padding: 0 8px;");
+    
+    auto *torqueLabel = new QLabel("현재 토크:", this);
+    torqueLabel->setStyleSheet(labelStyle);
     m_currentTorqueLabel = new QLabel("--", this);
-    m_currentTorqueLabel->setStyleSheet("font-size: 28px; font-weight: bold; color: #42A5F5; padding: 4px 0;");
-    m_currentTorqueLabel->setAlignment(Qt::AlignCenter);
-    torqueCardLayout->addWidget(torqueTitle);
-    torqueCardLayout->addWidget(m_currentTorqueLabel);
-    cardsLayout->addWidget(torqueCard, 1);
+    m_currentTorqueLabel->setStyleSheet("font-size: 16px; font-weight: bold; color: #42A5F5; padding: 0 8px;");
+    
+    statusRow->addWidget(posLabel);
+    statusRow->addWidget(m_currentPosLabel);
+    statusRow->addSpacing(20);
+    statusRow->addWidget(torqueLabel);
+    statusRow->addWidget(m_currentTorqueLabel);
+    statusRow->addStretch();
 
-    stateInnerLayout->addLayout(cardsLayout);
+    stateInnerLayout->addLayout(statusRow);
 
     // 범위 게이지
     auto *barRow = new QHBoxLayout();
@@ -616,7 +605,7 @@ void RangeLimitPage::setupUi()
     auto *jogGroup = new QGroupBox("조그운전", this);
     jogGroup->setStyleSheet(groupStyle);
     auto *jogLayout = new QVBoxLayout(jogGroup);
-    jogLayout->setSpacing(10);
+    jogLayout->setSpacing(8);
 
     // 조그 속도 설정
     auto *jogVelLayout = new QHBoxLayout();
@@ -641,28 +630,28 @@ void RangeLimitPage::setupUi()
     m_jogCCWBtn = new QPushButton("◀ CCW", this);
     m_jogCCWBtn->setStyleSheet(
         "QPushButton { background: #1976D2; color: white; font-weight: bold; "
-        "  padding: 12px 24px; border-radius: 6px; font-size: 14px; border: none; }"
+        "  padding: 6px 12px; border-radius: 4px; font-size: 11px; border: none; }"
         "QPushButton:hover { background: #1565C0; }"
         "QPushButton:pressed { background: #0D47A1; }"
     );
-    m_jogCCWBtn->setMinimumHeight(45);
+    m_jogCCWBtn->setMinimumHeight(32);
 
     m_jogStopBtn = new QPushButton("■ 정지", this);
     m_jogStopBtn->setStyleSheet(
         "QPushButton { background: #616161; color: white; font-weight: bold; "
-        "  padding: 12px 24px; border-radius: 6px; font-size: 14px; border: none; }"
+        "  padding: 6px 12px; border-radius: 4px; font-size: 11px; border: none; }"
         "QPushButton:hover { background: #424242; }"
     );
-    m_jogStopBtn->setMinimumHeight(45);
+    m_jogStopBtn->setMinimumHeight(32);
 
     m_jogCWBtn = new QPushButton("CW ▶", this);
     m_jogCWBtn->setStyleSheet(
         "QPushButton { background: #1976D2; color: white; font-weight: bold; "
-        "  padding: 12px 24px; border-radius: 6px; font-size: 14px; border: none; }"
+        "  padding: 6px 12px; border-radius: 4px; font-size: 11px; border: none; }"
         "QPushButton:hover { background: #1565C0; }"
         "QPushButton:pressed { background: #0D47A1; }"
     );
-    m_jogCWBtn->setMinimumHeight(45);
+    m_jogCWBtn->setMinimumHeight(32);
 
     jogBtnLayout->addWidget(m_jogCCWBtn);
     jogBtnLayout->addWidget(m_jogStopBtn);
@@ -701,6 +690,7 @@ void RangeLimitPage::setupUi()
         spin->setRange(-999999, 999999);
         spin->setDecimals(3);
         spin->setSuffix(" deg");
+        spin->setButtonSymbols(QAbstractSpinBox::NoButtons);  // +, - 버튼 제거
         spin->setStyleSheet(spinStyle);
         moveBtn = new QPushButton("이동", this);
         moveBtn->setFixedWidth(46);
@@ -814,8 +804,10 @@ void RangeLimitPage::setupUi()
     // =====================================================
     //  메인 레이아웃 조립
     // =====================================================
-    mainLayout->addWidget(leftPanel, 3);   // 축 테이블 30%
-    mainLayout->addWidget(rightPanel, 7);  // 설정 영역 70%
+    leftPanel->setMinimumWidth(280);  // 축 목록 최소 너비
+    leftPanel->setMaximumWidth(350);  // 축 목록 최대 너비
+    mainLayout->addWidget(leftPanel);
+    mainLayout->addWidget(rightPanel, 1);  // 설정 영역 나머지 공간
 
     setStyleSheet("background-color: #1e1e1e;");
 }
@@ -895,7 +887,7 @@ void RangeLimitPage::updatePositionDisplay(int axisNumber)
     }
 
     const auto &state = m_motorStates[axisNumber];
-    m_currentPosLabel->setText(QString::number(state.currentPosition, 'f', 3) + " deg");
+    m_currentPosLabel->setText(QString::number(state.currentPosition, 'f', 2) + " deg");
     m_currentTorqueLabel->setText(QString::number(state.currentTorque, 'f', 3) + " Nm");
 
     // 레인지 게이지 업데이트

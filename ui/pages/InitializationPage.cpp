@@ -210,7 +210,7 @@ void InitializationPage::setupUi()
     // 초기 단계 이름 채우기
     QStringList stepNames = {
         "1. 통신연결 확인", "2. 모터응답 확인", "3. 브레이크 해제",
-        "4. 센서 확인", "5. 원점이동", "6. 초기위치 이동", "7. READY"
+        "4. 강제 초기화", "5. READY"
     };
     for (int r = 0; r < stepNames.size(); ++r) {
         auto *item = new QTableWidgetItem(stepNames[r]);
@@ -463,10 +463,8 @@ void InitializationPage::updateOverviewDisplay()
         {InitStep::CommunicationCheck, "1. 통신연결 확인"},
         {InitStep::MotorResponseCheck, "2. 모터응답 확인"},
         {InitStep::BrakeRelease,       "3. 브레이크 해제"},
-        {InitStep::SensorCheck,        "4. 센서 확인"},
-        {InitStep::Homing,             "5. 원점이동"},
-        {InitStep::MoveToInitial,      "6. 초기위치 이동"},
-        {InitStep::Ready,              "7. READY"}
+        {InitStep::MoveToInitial,      "4. 강제 초기화"},
+        {InitStep::Ready,              "5. READY"}
     };
 
     m_overviewTable->setRowCount(stepDefs.size());
@@ -491,9 +489,8 @@ void InitializationPage::updateOverviewDisplay()
             QColor bgColor;
             QColor textColor;
 
-            // 센서 미사용 시 센서확인/원점이동 건너뜀
-            bool isSkipped = (!state.sensorEnabled &&
-                              (sd.step == InitStep::SensorCheck || sd.step == InitStep::Homing));
+            // 센서 미사용 시 센서확인/원점이동 건너뜀 (현재는 사용하지 않음)
+            bool isSkipped = false;
 
             if (state.completed) {
                 if (isSkipped) {

@@ -45,6 +45,7 @@ void AxisDetailDialog::setupUi()
 
     m_numberSpin = new QSpinBox(this);
     m_numberSpin->setRange(0, 99);
+    m_numberSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     m_numberSpin->setStyleSheet(editStyle);
 
     m_typeCombo = new QComboBox(this);
@@ -57,10 +58,17 @@ void AxisDetailDialog::setupUi()
     m_gearRatioSpin->setRange(0.001, 10000.0);
     m_gearRatioSpin->setDecimals(3);
     m_gearRatioSpin->setValue(1.0);
+    m_gearRatioSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);  // +, - 버튼 제거
     m_gearRatioSpin->setStyleSheet(editStyle);
 
     m_sensorCheck = new QCheckBox("센서 사용", this);
     m_sensorCheck->setStyleSheet("QCheckBox { color: #ccc; }");
+
+    m_sensorDirectionCombo = new QComboBox(this);
+    m_sensorDirectionCombo->addItem("CW (시계방향)", static_cast<int>(SensorDirection::CW));
+    m_sensorDirectionCombo->addItem("CCW (반시계방향)", static_cast<int>(SensorDirection::CCW));
+    m_sensorDirectionCombo->setStyleSheet(editStyle);
+    m_sensorDirectionCombo->setEnabled(false);  // 초기에는 비활성화 (센서 사용 체크 시 활성화)
 
     m_controlModeCombo = new QComboBox(this);
     m_controlModeCombo->addItem("위치");
@@ -77,6 +85,7 @@ void AxisDetailDialog::setupUi()
 
     m_initOrderSpin = new QSpinBox(this);
     m_initOrderSpin->setRange(0, 99);
+    m_initOrderSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     m_initOrderSpin->setStyleSheet(editStyle);
 
     m_allowedTorquePercentSpin = new QDoubleSpinBox(this);
@@ -84,11 +93,13 @@ void AxisDetailDialog::setupUi()
     m_allowedTorquePercentSpin->setDecimals(1);
     m_allowedTorquePercentSpin->setSuffix(" %");
     m_allowedTorquePercentSpin->setValue(100.0);
+    m_allowedTorquePercentSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);  // +, - 버튼 제거
     m_allowedTorquePercentSpin->setStyleSheet(editStyle);
 
     m_brakeDelaySpin = new QDoubleSpinBox(this);
     m_brakeDelaySpin->setRange(0, 10000);
     m_brakeDelaySpin->setSuffix(" ms");
+    m_brakeDelaySpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     m_brakeDelaySpin->setStyleSheet(editStyle);
 
     m_limitMinSpin = new QDoubleSpinBox(this);
@@ -96,6 +107,7 @@ void AxisDetailDialog::setupUi()
     m_limitMinSpin->setDecimals(3);
     m_limitMinSpin->setSuffix(" deg");
     m_limitMinSpin->setValue(-90.0);
+    m_limitMinSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);  // +, - 버튼 제거
     m_limitMinSpin->setStyleSheet(editStyle);
 
     m_limitMaxSpin = new QDoubleSpinBox(this);
@@ -103,6 +115,7 @@ void AxisDetailDialog::setupUi()
     m_limitMaxSpin->setDecimals(3);
     m_limitMaxSpin->setSuffix(" deg");
     m_limitMaxSpin->setValue(90.0);
+    m_limitMaxSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);  // +, - 버튼 제거
     m_limitMaxSpin->setStyleSheet(editStyle);
 
     m_initialPosSpin = new QDoubleSpinBox(this);
@@ -110,6 +123,7 @@ void AxisDetailDialog::setupUi()
     m_initialPosSpin->setDecimals(3);
     m_initialPosSpin->setSuffix(" deg");
     m_initialPosSpin->setValue(0.0);
+    m_initialPosSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);  // +, - 버튼 제거
     m_initialPosSpin->setStyleSheet(editStyle);
 
     auto makeLabel = [&](const QString &text) {
@@ -123,7 +137,15 @@ void AxisDetailDialog::setupUi()
     formLayout->addRow(makeLabel("모터 종류:"), m_typeCombo);
     formLayout->addRow(makeLabel("감속비:"), m_gearRatioSpin);
     formLayout->addRow(makeLabel(""), m_sensorCheck);
+    formLayout->addRow(makeLabel("센서 방향:"), m_sensorDirectionCombo);
     formLayout->addRow(makeLabel("제어 모드:"), m_controlModeCombo);
+    
+    // 센서 사용 체크박스 상태 변경 시 센서 방향 콤보박스 활성화/비활성화
+    connect(m_sensorCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (m_sensorDirectionCombo) {
+            m_sensorDirectionCombo->setEnabled(checked);
+        }
+    });
     formLayout->addRow(makeLabel("에러 제어:"), m_stopErrorLevelCombo);
     formLayout->addRow(makeLabel("초기화 순서:"), m_initOrderSpin);
     formLayout->addRow(makeLabel("허용 토크 퍼센트:"), m_allowedTorquePercentSpin);
@@ -171,6 +193,13 @@ void AxisDetailDialog::loadAxis(const AxisConfig &axis)
     m_gearRatioSpin->setValue(axis.gearRatio);
     m_sensorCheck->setChecked(axis.sensorEnabled);
     
+    // 센서 방향 설정
+    int sensorDirIdx = m_sensorDirectionCombo->findData(static_cast<int>(axis.sensorDirection));
+    if (sensorDirIdx >= 0) {
+        m_sensorDirectionCombo->setCurrentIndex(sensorDirIdx);
+    }
+    m_sensorDirectionCombo->setEnabled(axis.sensorEnabled);
+    
     int controlModeIdx = static_cast<int>(axis.controlMode);
     if (controlModeIdx < m_controlModeCombo->count())
         m_controlModeCombo->setCurrentIndex(controlModeIdx);
@@ -195,6 +224,10 @@ AxisConfig AxisDetailDialog::getAxis() const
     axis.motorType = AxisConfig::motorTypeFromString(m_typeCombo->currentText());
     axis.gearRatio = m_gearRatioSpin->value();
     axis.sensorEnabled = m_sensorCheck->isChecked();
+    
+    // 센서 방향 설정
+    int sensorDirValue = m_sensorDirectionCombo->currentData().toInt();
+    axis.sensorDirection = static_cast<SensorDirection>(sensorDirValue);
     
     // 제어 모드 변환 (한글 -> 영문)
     QString controlModeText = m_controlModeCombo->currentText();

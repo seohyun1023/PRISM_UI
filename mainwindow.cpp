@@ -43,6 +43,10 @@ MainWindow::MainWindow(QWidget *parent)
             m_motionBuilderPage->setAxisModel(&m_axisModel);
             m_motionBuilderPage->setSessionManager(&m_sessionMgr);
         }
+        if (m_operationPage) {
+            m_operationPage->setAxisModel(&m_axisModel);
+            m_operationPage->setSessionManager(&m_sessionMgr);
+        }
         if (m_axisStatusPanel) m_axisStatusPanel->setAxisModel(&m_axisModel);
 
         // 개발 모드 활성화 (전체 구성 확인용)
@@ -65,6 +69,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
 
         setWindowTitle("PRISM MCS - Motor Control System");
+        setMinimumSize(900, 500);
         resize(1400, 900);
     } catch (...) {
         QMessageBox::critical(nullptr, "초기화 오류", 
@@ -105,7 +110,7 @@ void MainWindow::setupUi()
     m_navList = new QListWidget(this);
     m_navList->setStyleSheet(
         "QListWidget { background: #252525; border: none; border-right: 1px solid #444; }"
-        "QListWidget::item { padding: 12px 8px; color: #ccc; border-bottom: 1px solid #333; font-size: 13px; }"
+        "QListWidget::item { padding: 8px 6px; color: #ccc; border-bottom: 1px solid #333; font-size: 11px; }"
         "QListWidget::item:selected { background: #1565C0; color: white; }"
         "QListWidget::item:hover { background: #333; }"
         "QListWidget::item:disabled { color: #555; }"
@@ -123,8 +128,8 @@ void MainWindow::setupUi()
     // 축 상태 표기 패널
     m_axisStatusPanel = new AxisStatusPanel(this);
     m_axisStatusPanel->setAxisModel(&m_axisModel);
-    m_axisStatusPanel->setMinimumHeight(300);
-    m_axisStatusPanel->setMaximumHeight(600);
+    m_axisStatusPanel->setMinimumHeight(200);
+    m_axisStatusPanel->setMaximumHeight(400);
 
     leftSidebarLayout->addWidget(m_navList, 1);
     leftSidebarLayout->addWidget(m_axisStatusPanel, 0);
@@ -253,8 +258,29 @@ void MainWindow::setupConnections()
             }
         });
     }
+    if (m_motionBuilderPage) {
+        connect(m_motionBuilderPage, &MotionBuilderPage::motorStateChanged, this, [this](int axisNumber, const MotorState &state) {
+            // 모션 재생 시 모터 상태 변경을 축 상태 패널과 범위 제한 페이지에 전달
+            if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
+            if (m_rangeLimitPage) m_rangeLimitPage->updateMotorState(axisNumber, state);
+        });
+    }
     if (m_initPage) {
         connect(m_initPage, &InitializationPage::initializationComplete, this, &MainWindow::onInitializationComplete);
+    }
+    if (m_operationPage) {
+        connect(m_operationPage, &OperationSettingsPage::motorStateChanged, this, [this](int axisNumber, const MotorState &state) {
+            // 운용설정에서 모션 재생 시 모터 상태 변경을 축 상태 패널에 전달
+            if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
+        });
+    }
+    if (m_motionBuilderPage && m_operationPage) {
+        // 모션 생성 시 운용설정 페이지에 알림 (모션 목록 갱신용)
+        connect(m_motionBuilderPage, &MotionBuilderPage::motionCreated, this, [this](const QString &motionId) {
+            Q_UNUSED(motionId);
+            // 운용설정 페이지가 현재 표시 중이면 모션 목록이 자동으로 갱신됨
+            // (onAddMotion에서 allMotions()를 호출하므로)
+        });
     }
 
     // 로그 패널에서 페이지 자동 포커스
@@ -310,6 +336,11 @@ void MainWindow::onPageSelected(int index)
     if (index == PAGE_MOTION_BUILDER && m_motionBuilderPage) {
         m_motionBuilderPage->updateSessionList();
     }
+    
+    // 운용설정 페이지로 전환될 때 모션 프리뷰 갱신
+    if (index == PAGE_OPERATION_SETTINGS && m_operationPage) {
+        m_operationPage->updateMotionPreview();
+    }
 }
 
 void MainWindow::onConnectionStateChanged(ConnectionState state)
@@ -321,6 +352,7 @@ void MainWindow::onSystemStateChanged(SystemState state)
 {
     if (m_statusBar) m_statusBar->setSystemState(state);
     if (m_stateMgr) m_stateMgr->setSystemState(state);
+    if (m_operationPage) m_operationPage->onSystemStateChanged(state);
 }
 
 void MainWindow::onMotorStateUpdated(int axisNumber, const MotorState &state)
