@@ -77,6 +77,7 @@ QString InitOptions::initStepToString(InitStep step)
     case InitStep::SensorCheck:        return "센서 확인";
     case InitStep::Homing:               return "원점이동";
     case InitStep::MoveToInitial:       return "초기위치 이동";
+    case InitStep::ForceInit:          return "강제 초기화";
     case InitStep::Ready:               return "READY상태";
     default:                            return "알 수 없음";
     }

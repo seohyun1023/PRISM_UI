@@ -81,24 +81,16 @@ void InitializationPage::setupUi()
     );
     connect(m_initSelectedBtn, &QPushButton::clicked, this, &InitializationPage::onInitSelected);
 
-    m_homeReturnBtn = new QPushButton("원점 복귀", this);
-    m_homeReturnBtn->setStyleSheet(
+    m_forceInitBtn = new QPushButton("강제 초기화", this);
+    m_forceInitBtn->setStyleSheet(
         "QPushButton { background: #7B1FA2; color: white; font-weight: bold; padding: 8px; border-radius: 4px; }"
         "QPushButton:hover { background: #9C27B0; }"
     );
-    connect(m_homeReturnBtn, &QPushButton::clicked, this, &InitializationPage::onHomeReturn);
-
-    m_limitSearchBtn = new QPushButton("리미트 탐색", this);
-    m_limitSearchBtn->setStyleSheet(
-        "QPushButton { background: #E65100; color: white; font-weight: bold; padding: 8px; border-radius: 4px; }"
-        "QPushButton:hover { background: #F57C00; }"
-    );
-    connect(m_limitSearchBtn, &QPushButton::clicked, this, &InitializationPage::onLimitSearch);
+    connect(m_forceInitBtn, &QPushButton::clicked, this, &InitializationPage::onForceInit);
 
     cmdLayout->addWidget(m_initAllBtn);
     cmdLayout->addWidget(m_initSelectedBtn);
-    cmdLayout->addWidget(m_homeReturnBtn);
-    cmdLayout->addWidget(m_limitSearchBtn);
+    cmdLayout->addWidget(m_forceInitBtn);
     leftLayout->addWidget(cmdGroup);
 
     // 초기화 옵션 그룹
@@ -210,7 +202,7 @@ void InitializationPage::setupUi()
     // 초기 단계 이름 채우기
     QStringList stepNames = {
         "1. 통신연결 확인", "2. 모터응답 확인", "3. 브레이크 해제",
-        "4. 강제 초기화", "5. READY"
+        "4. 센서 확인", "5. 원점이동", "6. 초기위치 이동", "7. 강제 초기화", "8. READY"
     };
     for (int r = 0; r < stepNames.size(); ++r) {
         auto *item = new QTableWidgetItem(stepNames[r]);
@@ -454,7 +446,7 @@ void InitializationPage::updateOverviewDisplay()
         m_overviewTable->setColumnWidth(c, 80);
     }
 
-    // 7개 초기화 단계 정의
+    // 8개 초기화 단계 정의
     struct StepDef {
         InitStep step;
         QString name;
@@ -463,8 +455,11 @@ void InitializationPage::updateOverviewDisplay()
         {InitStep::CommunicationCheck, "1. 통신연결 확인"},
         {InitStep::MotorResponseCheck, "2. 모터응답 확인"},
         {InitStep::BrakeRelease,       "3. 브레이크 해제"},
-        {InitStep::MoveToInitial,      "4. 강제 초기화"},
-        {InitStep::Ready,              "5. READY"}
+        {InitStep::SensorCheck,        "4. 센서 확인"},
+        {InitStep::Homing,             "5. 원점이동"},
+        {InitStep::MoveToInitial,      "6. 초기위치 이동"},
+        {InitStep::ForceInit,          "7. 강제 초기화"},
+        {InitStep::Ready,              "8. READY"}
     };
 
     m_overviewTable->setRowCount(stepDefs.size());
@@ -489,8 +484,9 @@ void InitializationPage::updateOverviewDisplay()
             QColor bgColor;
             QColor textColor;
 
-            // 센서 미사용 시 센서확인/원점이동 건너뜀 (현재는 사용하지 않음)
-            bool isSkipped = false;
+            // 센서 미사용 시 센서확인/원점이동 건너뜀
+            bool isSkipped = (!state.sensorEnabled &&
+                              (sd.step == InitStep::SensorCheck || sd.step == InitStep::Homing));
 
             if (state.completed) {
                 if (isSkipped) {
@@ -635,7 +631,7 @@ void InitializationPage::onInitSelected()
     updateProgressDisplay();
 }
 
-void InitializationPage::onHomeReturn()
+void InitializationPage::onForceInit()
 {
     if (!m_engine) return;
     auto *item = m_sequenceList->currentItem();
@@ -643,23 +639,18 @@ void InitializationPage::onHomeReturn()
 
     int axisNum = item->data(Qt::UserRole).toInt();
 
-    m_logTextEdit->append(QString("축 %1 원점 복귀 명령 전송").arg(axisNum));
-    m_engine->homeReturn(axisNum);
-}
+    if (m_initStates.contains(axisNum)) {
+        m_initStates[axisNum].completed = false;
+        m_initStates[axisNum].failed = false;
+        m_initStates[axisNum].progress = 0;
+        m_initStates[axisNum].currentStep = static_cast<int>(InitStep::Ready);
+    }
 
-void InitializationPage::onLimitSearch()
-{
-    if (!m_engine) return;
-    auto *item = m_sequenceList->currentItem();
-    if (!item) return;
-
-    int axisNum = item->data(Qt::UserRole).toInt();
-
-    ProtocolMessage msg;
-    msg.type = MessageType::CMD_LIMIT_SEARCH;
-    msg.payload["axisNumber"] = axisNum;
-    m_engine->sendMessage(msg);
-    m_logTextEdit->append(QString("축 %1 리미트 탐색 명령 전송").arg(axisNum));
+    m_logTextEdit->append(QString("<b>축 %1 강제 초기화 시작...</b>").arg(axisNum));
+    
+    // 강제 초기화: 현재 위치에서 바로 READY 상태로
+    m_engine->forceInitializeAxis(axisNum);
+    updateProgressDisplay();
 }
 
 void InitializationPage::onMoveUp()

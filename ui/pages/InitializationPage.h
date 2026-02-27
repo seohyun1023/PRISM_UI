@@ -50,8 +50,7 @@ signals:
 private slots:
     void onInitAll();
     void onInitSelected();
-    void onHomeReturn();
-    void onLimitSearch();
+    void onForceInit();
     void onMoveUp();
     void onMoveDown();
 
@@ -83,8 +82,7 @@ private:
     // 명령 버튼
     QPushButton *m_initAllBtn;
     QPushButton *m_initSelectedBtn;
-    QPushButton *m_homeReturnBtn;
-    QPushButton *m_limitSearchBtn;
+    QPushButton *m_forceInitBtn;
 
     // 초기화 옵션 UI
     QGroupBox *m_optionsGroup;

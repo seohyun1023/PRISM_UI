@@ -594,6 +594,7 @@ void RangeLimitPage::setupUi()
     auto *torqueGraphLabel = new QLabel("토크 그래프", this);
     torqueGraphLabel->setStyleSheet("color: #999; font-size: 11px; padding-left: 2px;");
     stateInnerLayout->addWidget(torqueGraphLabel);
+    stateInnerLayout->addSpacing(-20);  // 라벨과 그래프 사이 간격 줄여서 위로 올리기
 
     m_torqueGraph = new TorqueGraphWidget(this);
     m_torqueGraph->setFixedHeight(120);

@@ -60,6 +60,7 @@ public:
     void initializeAll(const QJsonArray &sequence, const InitOptions &options);
     void initializeAxis(int axisNumber);
     void initializeAxis(int axisNumber, const InitOptions &options);
+    void forceInitializeAxis(int axisNumber);  // 강제 초기화: 현재 위치에서 바로 READY
     void homeReturn(int axisNumber);
     void zeroSet(int axisNumber);
     void setRange(int axisNumber, double limitMin, double limitMax);
