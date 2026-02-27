@@ -10,6 +10,8 @@
 #include <QJsonParseError>
 #include <QCoreApplication>
 #include <QKeySequence>
+#include <QGroupBox>
+#include <QRadioButton>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -128,13 +130,6 @@ void MainWindow::setupUi()
 
     // 네비게이션 사이드바
     m_navList = new QListWidget(this);
-    m_navList->setStyleSheet(
-        "QListWidget { background: #252525; border: none; border-right: 1px solid #444; }"
-        "QListWidget::item { padding: 8px 6px; color: #ccc; border-bottom: 1px solid #333; font-size: 11px; }"
-        "QListWidget::item:selected { background: #1565C0; color: white; }"
-        "QListWidget::item:hover { background: #333; }"
-        "QListWidget::item:disabled { color: #555; }"
-    );
     m_navList->addItem("1. 축 정보 입력");
     m_navList->addItem("2. 레인지 설정");
     m_navList->addItem("3. 초기화");
@@ -204,7 +199,6 @@ void MainWindow::setupUi()
     // 오른쪽 사이드바 컨테이너 (안전 제어만)
     auto *rightSidebar = new QWidget(this);
     rightSidebar->setFixedWidth(180);
-    rightSidebar->setStyleSheet("background-color: #1e1e1e; border-left: 1px solid #444;");
     auto *rightSidebarLayout = new QVBoxLayout(rightSidebar);
     rightSidebarLayout->setContentsMargins(0, 0, 0, 0);
     rightSidebarLayout->setSpacing(0);
@@ -226,12 +220,8 @@ void MainWindow::setupUi()
     m_statusBar = new StatusBarWidget(this);
     mainLayout->addWidget(m_statusBar);
 
-    // 전체 다크 테마
-    setStyleSheet(
-        "QMainWindow { background-color: #1e1e1e; }"
-        "QLabel { color: #ccc; }"
-        "QWidget { font-family: 'Segoe UI', 'Malgun Gothic', sans-serif; }"
-    );
+    // 테마 적용
+    applyTheme(ThemeManager::instance().currentTheme());
 
     if (m_navList && m_navList->count() > 0) {
         m_navList->setCurrentRow(0);
@@ -552,16 +542,6 @@ void MainWindow::updateNavigation()
 void MainWindow::setupMenuBar()
 {
     m_menuBar = menuBar();
-    m_menuBar->setStyleSheet(
-        "QMenuBar { background-color: #252525; color: #ccc; border-bottom: 1px solid #444; padding: 2px; }"
-        "QMenuBar::item { background-color: transparent; padding: 4px 8px; }"
-        "QMenuBar::item:selected { background-color: #1565C0; color: white; }"
-        "QMenuBar::item:pressed { background-color: #0d47a1; }"
-        "QMenu { background-color: #2d2d2d; color: #ccc; border: 1px solid #555; }"
-        "QMenu::item { padding: 6px 30px 6px 20px; }"
-        "QMenu::item:selected { background-color: #1565C0; color: white; }"
-        "QMenu::separator { height: 1px; background-color: #444; margin: 4px 0px; }"
-    );
 
     // File Menu
     m_fileMenu = m_menuBar->addMenu("File");
@@ -616,15 +596,8 @@ void MainWindow::onJog()
         m_jogDialog = new QDialog(this);
         m_jogDialog->setWindowTitle("조그운전");
         m_jogDialog->setModal(true);
-        m_jogDialog->setStyleSheet(
-            "QDialog { background: #1e1e1e; }"
-            "QLabel { color: #ccc; }"
-            "QComboBox { background: #333; color: #eee; border: 1px solid #555; padding: 4px; border-radius: 3px; }"
-            "QComboBox:hover { border: 1px solid #777; }"
-            "QComboBox QAbstractItemView { background: #2a2a2a; color: #eee; selection-background-color: #1565C0; }"
-            "QDoubleSpinBox { background: #333; color: #eee; border: 1px solid #555; padding: 4px; border-radius: 3px; }"
-            "QPushButton { padding: 8px 16px; border-radius: 4px; font-weight: bold; }"
-        );
+        ThemeManager& theme = ThemeManager::instance();
+        m_jogDialog->setStyleSheet(theme.getDialogStyle());
         
         auto *dialogLayout = new QVBoxLayout(m_jogDialog);
         dialogLayout->setSpacing(12);
@@ -658,12 +631,12 @@ void MainWindow::onJog()
         auto *jogBtnLayout = new QHBoxLayout();
         jogBtnLayout->setSpacing(12);
         m_jogCCWBtn = new QPushButton("CCW", m_jogDialog);
-        m_jogCCWBtn->setStyleSheet("QPushButton { background: #1976D2; color: white; padding: 12px 24px; font-size: 14px; } QPushButton:hover { background: #2196F3; }");
+        m_jogCCWBtn->setStyleSheet(theme.getButtonStyle("primary") + " padding: 12px 24px; font-size: 14px;");
         m_jogCCWBtn->setMinimumWidth(100);
         m_jogCCWBtn->setMinimumHeight(45);
         
         m_jogCWBtn = new QPushButton("CW", m_jogDialog);
-        m_jogCWBtn->setStyleSheet("QPushButton { background: #1976D2; color: white; padding: 12px 24px; font-size: 14px; } QPushButton:hover { background: #2196F3; }");
+        m_jogCWBtn->setStyleSheet(theme.getButtonStyle("primary") + " padding: 12px 24px; font-size: 14px;");
         m_jogCWBtn->setMinimumWidth(100);
         m_jogCWBtn->setMinimumHeight(45);
         
@@ -683,7 +656,7 @@ void MainWindow::onJog()
         auto *closeBtnLayout = new QHBoxLayout();
         closeBtnLayout->addStretch();
         auto *closeBtn = new QPushButton("닫기", m_jogDialog);
-        closeBtn->setStyleSheet("QPushButton { background: #455A64; color: white; } QPushButton:hover { background: #607D8B; }");
+        closeBtn->setStyleSheet(theme.getButtonStyle());
         closeBtn->setMinimumWidth(100);
         connect(closeBtn, &QPushButton::clicked, m_jogDialog, &QDialog::accept);
         closeBtnLayout->addWidget(closeBtn);
@@ -887,15 +860,77 @@ void MainWindow::onSettingsNetwork()
 
 void MainWindow::onSettingsAppearance()
 {
-    // TODO: 외관 설정 다이얼로그 구현
-    if (m_logPanel) {
-        LogEntry log;
-        log.timestamp = QDateTime::currentDateTime();
-        log.level = ErrorLevel::Info;
-        log.source = "Menu";
-        log.message = "Appearance Settings menu selected";
-        m_logPanel->addLog(log);
-    }
+    QDialog *dialog = new QDialog(this);
+    dialog->setWindowTitle("외관 설정");
+    dialog->setModal(true);
+    dialog->setMinimumSize(400, 200);
+    
+    // 다이얼로그 스타일 적용
+    ThemeManager& theme = ThemeManager::instance();
+    dialog->setStyleSheet(theme.getDialogStyle());
+    
+    auto *layout = new QVBoxLayout(dialog);
+    layout->setSpacing(16);
+    layout->setContentsMargins(20, 20, 20, 20);
+    
+    // 테마 선택
+    auto *themeGroup = new QGroupBox("테마 선택", dialog);
+    themeGroup->setStyleSheet(theme.getGroupBoxStyle());
+    auto *themeLayout = new QVBoxLayout(themeGroup);
+    themeLayout->setSpacing(12);
+    themeLayout->setContentsMargins(12, 20, 12, 12);
+    
+    QRadioButton *darkRadio = new QRadioButton("다크 모드", themeGroup);
+    QRadioButton *lightRadio = new QRadioButton("라이트 모드", themeGroup);
+    
+    darkRadio->setStyleSheet(theme.getLabelStyle());
+    lightRadio->setStyleSheet(theme.getLabelStyle());
+    
+    ThemeMode currentTheme = theme.currentTheme();
+    darkRadio->setChecked(currentTheme == ThemeMode::Dark);
+    lightRadio->setChecked(currentTheme == ThemeMode::Light);
+    
+    themeLayout->addWidget(darkRadio);
+    themeLayout->addWidget(lightRadio);
+    layout->addWidget(themeGroup);
+    
+    layout->addStretch();
+    
+    // 버튼
+    auto *buttonLayout = new QHBoxLayout();
+    buttonLayout->addStretch();
+    
+    QPushButton *applyBtn = new QPushButton("적용", dialog);
+    applyBtn->setStyleSheet(theme.getButtonStyle("primary"));
+    QPushButton *cancelBtn = new QPushButton("취소", dialog);
+    cancelBtn->setStyleSheet(theme.getButtonStyle());
+    
+    buttonLayout->addWidget(applyBtn);
+    buttonLayout->addWidget(cancelBtn);
+    layout->addLayout(buttonLayout);
+    
+    connect(applyBtn, &QPushButton::clicked, [this, dialog, darkRadio]() {
+        ThemeManager& theme = ThemeManager::instance();
+        ThemeMode newTheme = darkRadio->isChecked() ? ThemeMode::Dark : ThemeMode::Light;
+        theme.setTheme(newTheme);
+        applyTheme(newTheme);
+        
+        if (m_logPanel) {
+            LogEntry log;
+            log.timestamp = QDateTime::currentDateTime();
+            log.level = ErrorLevel::Info;
+            log.source = "Settings";
+            log.message = QString("테마가 %1로 변경되었습니다.").arg(newTheme == ThemeMode::Dark ? "다크 모드" : "라이트 모드");
+            m_logPanel->addLog(log);
+        }
+        
+        dialog->accept();
+    });
+    
+    connect(cancelBtn, &QPushButton::clicked, dialog, &QDialog::reject);
+    
+    dialog->exec();
+    delete dialog;
 }
 
 void MainWindow::onFileOpen()
@@ -1086,4 +1121,50 @@ void MainWindow::autoLoadProject()
         loadProject(defaultPath);
         m_currentProjectPath = defaultPath;
     }
+}
+
+void MainWindow::applyTheme(ThemeMode mode)
+{
+    ThemeManager& theme = ThemeManager::instance();
+    
+    // 메인 윈도우
+    setStyleSheet(theme.getMainWindowStyle());
+    
+    // 메뉴바
+    if (m_menuBar) {
+        m_menuBar->setStyleSheet(theme.getMenuBarStyle());
+    }
+    
+    // 네비게이션 리스트
+    if (m_navList) {
+        m_navList->setStyleSheet(theme.getNavListStyle());
+    }
+    
+    // 사이드바 (오른쪽)
+    QWidget* rightSidebar = nullptr;
+    if (m_safetyControl && m_safetyControl->parentWidget()) {
+        rightSidebar = qobject_cast<QWidget*>(m_safetyControl->parentWidget());
+        if (rightSidebar) {
+            rightSidebar->setStyleSheet(theme.getSidebarStyle());
+        }
+    }
+    
+    // QApplication 팔레트 적용
+    QApplication::setPalette(theme.getPalette());
+    
+    // 모든 페이지와 위젯에 테마 적용
+    applyThemeToAllWidgets();
+}
+
+void MainWindow::applyThemeToAllWidgets()
+{
+    ThemeManager& theme = ThemeManager::instance();
+    
+    // 조그 다이얼로그가 열려있으면 스타일 적용
+    if (m_jogDialog) {
+        m_jogDialog->setStyleSheet(theme.getDialogStyle());
+    }
+    
+    // 각 페이지에 테마 적용 (페이지들이 자체적으로 테마를 적용하도록 할 수도 있음)
+    // 현재는 기본 위젯들만 적용
 }

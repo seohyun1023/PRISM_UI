@@ -44,7 +44,7 @@ void AxisDetailDialog::setupUi()
     m_nameEdit->setStyleSheet(editStyle);
 
     m_numberSpin = new QSpinBox(this);
-    m_numberSpin->setRange(0, 99);
+    m_numberSpin->setRange(1, 99);
     m_numberSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     m_numberSpin->setStyleSheet(editStyle);
 
@@ -429,7 +429,7 @@ void AxisConfigPage::onAddAxis()
 
     AxisConfig newAxis;
     newAxis.axisName = QString("Axis_%1").arg(m_model->count());
-    newAxis.axisNumber = m_model->count();
+    newAxis.axisNumber = m_model->count() + 1;
     newAxis.motorType = MotorType::ACServo;
     newAxis.gearRatio = 1.0;
     newAxis.controlMode = ControlMode::Position;

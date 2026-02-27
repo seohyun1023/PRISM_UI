@@ -31,6 +31,7 @@
 #include "ui/common/SafetyControl.h"
 #include "ui/common/LogErrorPanel.h"
 #include "ui/common/AxisStatusPanel.h"
+#include "ui/common/ThemeManager.h"
 #include "ui/pages/AxisConfigPage.h"
 #include "ui/pages/RangeLimitPage.h"
 #include "ui/pages/InitializationPage.h"
@@ -91,6 +92,8 @@ private:
     void saveProject(const QString &filePath);
     void loadProject(const QString &filePath);
     void autoLoadProject();
+    void applyTheme(ThemeMode mode);
+    void applyThemeToAllWidgets();
 
     // 엔진 & 데이터
     EngineClient *m_engine;
