@@ -102,6 +102,10 @@ public:
     MotionData* getMotion(const QString &motionId);
     const QVector<MotionData>& allMotions() const;
 
+    // 저장/불러오기
+    QJsonObject toJson() const;
+    void fromJson(const QJsonObject &json);
+
 private:
     QVector<RecordingSession> m_sessions;
     QVector<MotionData> m_motions;

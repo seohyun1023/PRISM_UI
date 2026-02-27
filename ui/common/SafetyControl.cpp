@@ -90,8 +90,7 @@ void SafetyControlWidget::setupUi()
     layout->addWidget(m_homeButton, 0, Qt::AlignCenter);
     layout->addStretch();
 
-    setFixedWidth(96);
-    setStyleSheet("background-color: #1e1e1e; border-left: 1px solid #444;");
+    setStyleSheet("background-color: #1e1e1e;");
 }
 
 void SafetyControlWidget::setLocked(bool locked)

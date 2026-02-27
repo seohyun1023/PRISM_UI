@@ -1,6 +1,7 @@
 #include "MotionData.h"
 #include <QUuid>
 #include <algorithm>
+#include <QJsonArray>
 
 // EditingPoint
 QJsonObject EditingPoint::toJson() const
@@ -292,4 +293,44 @@ MotionData* SessionManager::getMotion(const QString &motionId)
 const QVector<MotionData>& SessionManager::allMotions() const
 {
     return m_motions;
+}
+
+// SessionManager 저장/불러오기
+QJsonObject SessionManager::toJson() const
+{
+    QJsonObject obj;
+    
+    // 세션 배열
+    QJsonArray sessionsArray;
+    for (const auto &session : m_sessions) {
+        sessionsArray.append(session.toJson());
+    }
+    obj["sessions"] = sessionsArray;
+    
+    // 모션 배열
+    QJsonArray motionsArray;
+    for (const auto &motion : m_motions) {
+        motionsArray.append(motion.toJson());
+    }
+    obj["motions"] = motionsArray;
+    
+    return obj;
+}
+
+void SessionManager::fromJson(const QJsonObject &json)
+{
+    m_sessions.clear();
+    m_motions.clear();
+    
+    // 세션 불러오기
+    QJsonArray sessionsArray = json["sessions"].toArray();
+    for (const auto &value : sessionsArray) {
+        m_sessions.append(RecordingSession::fromJson(value.toObject()));
+    }
+    
+    // 모션 불러오기
+    QJsonArray motionsArray = json["motions"].toArray();
+    for (const auto &value : motionsArray) {
+        m_motions.append(MotionData::fromJson(value.toObject()));
+    }
 }

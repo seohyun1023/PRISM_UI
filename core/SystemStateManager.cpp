@@ -1,4 +1,5 @@
 #include "SystemStateManager.h"
+#include <QJsonArray>
 
 SystemStateManager::SystemStateManager(QObject *parent)
     : QObject(parent)
@@ -144,4 +145,48 @@ void SystemStateManager::setDevelopmentMode(bool enabled)
 bool SystemStateManager::isDevelopmentMode() const
 {
     return m_developmentMode;
+}
+
+// SystemStateManager 저장/불러오기
+QJsonObject SystemStateManager::toJson() const
+{
+    QJsonObject obj;
+    obj["axisConfigComplete"] = m_axisConfigComplete;
+    obj["rangeConfigComplete"] = m_rangeConfigComplete;
+    obj["initComplete"] = m_initComplete;
+    obj["estopActive"] = m_estopActive;
+    obj["developmentMode"] = m_developmentMode;
+    obj["systemState"] = static_cast<int>(m_systemState);
+    
+    // 범위 설정된 축들
+    QJsonArray axesArray;
+    for (int axisNum : m_rangeConfiguredAxes) {
+        axesArray.append(axisNum);
+    }
+    obj["rangeConfiguredAxes"] = axesArray;
+    
+    return obj;
+}
+
+void SystemStateManager::fromJson(const QJsonObject &json)
+{
+    m_axisConfigComplete = json["axisConfigComplete"].toBool(false);
+    m_rangeConfigComplete = json["rangeConfigComplete"].toBool(false);
+    m_initComplete = json["initComplete"].toBool(false);
+    m_estopActive = json["estopActive"].toBool(false);
+    m_developmentMode = json["developmentMode"].toBool(false);
+    m_systemState = static_cast<SystemState>(json["systemState"].toInt(0));
+    
+    m_rangeConfiguredAxes.clear();
+    QJsonArray axesArray = json["rangeConfiguredAxes"].toArray();
+    for (const auto &value : axesArray) {
+        m_rangeConfiguredAxes.insert(value.toInt());
+    }
+    
+    // 상태 변경 시그널 발생
+    emit pageAccessChanged();
+    if (m_estopActive) {
+        emit estopStateChanged(true);
+    }
+    emit systemStateChanged(m_systemState);
 }

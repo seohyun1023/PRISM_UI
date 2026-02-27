@@ -1,9 +1,15 @@
 #include "mainwindow.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
-#include <QSplitter>
-#include <QMessageBox>
 #include <QTimer>
+#include <QDateTime>
+#include <QFileDialog>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QCoreApplication>
+#include <QKeySequence>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -22,8 +28,23 @@ MainWindow::MainWindow(QWidget *parent)
     , m_recordingPage(nullptr)
     , m_motionBuilderPage(nullptr)
     , m_operationPage(nullptr)
+    , m_menuBar(nullptr)
+    , m_fileMenu(nullptr)
+    , m_jogMenu(nullptr)
+    , m_logMenu(nullptr)
+    , m_settingsMenu(nullptr)
+    , m_currentProjectPath("")
+    , m_jogDialog(nullptr)
+    , m_jogAxisCombo(nullptr)
+    , m_jogSpeedSpinBox(nullptr)
+    , m_jogCWBtn(nullptr)
+    , m_jogCCWBtn(nullptr)
+    , m_currentJogAxis(-1)
 {
     try {
+        // 메뉴바 설정 (UI 설정 전에)
+        setupMenuBar();
+        
         // UI 설정
         setupUi();
         
@@ -59,6 +80,9 @@ MainWindow::MainWindow(QWidget *parent)
             updateNavigation();
         }
 
+        // 자동 불러오기 (프로그램 시작 시)
+        autoLoadProject();
+
         // 엔진 연결 시도 (지연 실행으로 안정성 향상)
         if (m_engine) {
             QTimer::singleShot(100, this, [this]() {
@@ -89,10 +113,6 @@ void MainWindow::setupUi()
     auto *mainLayout = new QVBoxLayout(m_centralWidget);
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->setSpacing(0);
-
-    // 상단 상태바
-    m_statusBar = new StatusBarWidget(this);
-    mainLayout->addWidget(m_statusBar);
 
     // 중간 영역: 네비게이션 + 페이지 + 안전 제어
     auto *midLayout = new QHBoxLayout();
@@ -181,17 +201,30 @@ void MainWindow::setupUi()
     if (m_motionBuilderPage) m_pageStack->addWidget(m_motionBuilderPage);     // 4
     if (m_operationPage) m_pageStack->addWidget(m_operationPage);         // 5
 
+    // 오른쪽 사이드바 컨테이너 (안전 제어만)
+    auto *rightSidebar = new QWidget(this);
+    rightSidebar->setFixedWidth(180);
+    rightSidebar->setStyleSheet("background-color: #1e1e1e; border-left: 1px solid #444;");
+    auto *rightSidebarLayout = new QVBoxLayout(rightSidebar);
+    rightSidebarLayout->setContentsMargins(0, 0, 0, 0);
+    rightSidebarLayout->setSpacing(0);
+
     // 안전 제어 패널
     m_safetyControl = new SafetyControlWidget(this);
+    rightSidebarLayout->addWidget(m_safetyControl);
 
     midLayout->addWidget(leftSidebar);
     midLayout->addWidget(m_pageStack, 1);
-    midLayout->addWidget(m_safetyControl);
+    midLayout->addWidget(rightSidebar);
     mainLayout->addLayout(midLayout, 1);
 
     // 하단 로그/에러 패널
     m_logPanel = new LogErrorPanel(this);
     mainLayout->addWidget(m_logPanel);
+
+    // 상태표시줄 (로그 아래)
+    m_statusBar = new StatusBarWidget(this);
+    mainLayout->addWidget(m_statusBar);
 
     // 전체 다크 테마
     setStyleSheet(
@@ -513,5 +546,544 @@ void MainWindow::updateNavigation()
         if (i < pageNames.size()) {
             item->setText(prefix + pageNames[i]);
         }
+    }
+}
+
+void MainWindow::setupMenuBar()
+{
+    m_menuBar = menuBar();
+    m_menuBar->setStyleSheet(
+        "QMenuBar { background-color: #252525; color: #ccc; border-bottom: 1px solid #444; padding: 2px; }"
+        "QMenuBar::item { background-color: transparent; padding: 4px 8px; }"
+        "QMenuBar::item:selected { background-color: #1565C0; color: white; }"
+        "QMenuBar::item:pressed { background-color: #0d47a1; }"
+        "QMenu { background-color: #2d2d2d; color: #ccc; border: 1px solid #555; }"
+        "QMenu::item { padding: 6px 30px 6px 20px; }"
+        "QMenu::item:selected { background-color: #1565C0; color: white; }"
+        "QMenu::separator { height: 1px; background-color: #444; margin: 4px 0px; }"
+    );
+
+    // File Menu
+    m_fileMenu = m_menuBar->addMenu("File");
+    QAction *fileOpenAction = m_fileMenu->addAction("Open");
+    QAction *fileSaveAction = m_fileMenu->addAction("Save");
+    QAction *fileSaveAsAction = m_fileMenu->addAction("Save As");
+    
+    // 단축키 설정
+    fileOpenAction->setShortcut(QKeySequence::Open);
+    fileSaveAction->setShortcut(QKeySequence::Save);
+    fileSaveAsAction->setShortcut(QKeySequence::SaveAs);
+    
+    connect(fileOpenAction, &QAction::triggered, this, &MainWindow::onFileOpen);
+    connect(fileSaveAction, &QAction::triggered, this, &MainWindow::onFileSave);
+    connect(fileSaveAsAction, &QAction::triggered, this, &MainWindow::onFileSaveAs);
+
+    // Jog Menu
+    m_jogMenu = m_menuBar->addMenu("Jog");
+    QAction *jogAction = m_jogMenu->addAction("Jog");
+    connect(jogAction, &QAction::triggered, this, &MainWindow::onJog);
+
+    // Log Menu
+    m_logMenu = m_menuBar->addMenu("Log");
+    QAction *logViewAction = m_logMenu->addAction("View Logs");
+    QAction *logClearAction = m_logMenu->addAction("Clear Logs");
+    QAction *logExportAction = m_logMenu->addAction("Export Logs");
+    m_logMenu->addSeparator();
+    QAction *logSettingsAction = m_logMenu->addAction("Log Settings");
+    
+    connect(logViewAction, &QAction::triggered, this, &MainWindow::onLogView);
+    connect(logClearAction, &QAction::triggered, this, &MainWindow::onLogClear);
+    connect(logExportAction, &QAction::triggered, this, &MainWindow::onLogExport);
+    connect(logSettingsAction, &QAction::triggered, this, &MainWindow::onLogSettings);
+
+    // Settings Menu
+    m_settingsMenu = m_menuBar->addMenu("Settings");
+    QAction *settingsGeneralAction = m_settingsMenu->addAction("General Settings");
+    QAction *settingsAxisAction = m_settingsMenu->addAction("Axis Settings");
+    QAction *settingsNetworkAction = m_settingsMenu->addAction("Network Settings");
+    QAction *settingsAppearanceAction = m_settingsMenu->addAction("Appearance Settings");
+    
+    connect(settingsGeneralAction, &QAction::triggered, this, &MainWindow::onSettingsGeneral);
+    connect(settingsAxisAction, &QAction::triggered, this, &MainWindow::onSettingsAxis);
+    connect(settingsNetworkAction, &QAction::triggered, this, &MainWindow::onSettingsNetwork);
+    connect(settingsAppearanceAction, &QAction::triggered, this, &MainWindow::onSettingsAppearance);
+}
+
+void MainWindow::onJog()
+{
+    // Jog 다이얼로그가 없으면 생성
+    if (!m_jogDialog) {
+        m_jogDialog = new QDialog(this);
+        m_jogDialog->setWindowTitle("조그운전");
+        m_jogDialog->setModal(true);
+        m_jogDialog->setStyleSheet(
+            "QDialog { background: #1e1e1e; }"
+            "QLabel { color: #ccc; }"
+            "QComboBox { background: #333; color: #eee; border: 1px solid #555; padding: 4px; border-radius: 3px; }"
+            "QComboBox:hover { border: 1px solid #777; }"
+            "QComboBox QAbstractItemView { background: #2a2a2a; color: #eee; selection-background-color: #1565C0; }"
+            "QDoubleSpinBox { background: #333; color: #eee; border: 1px solid #555; padding: 4px; border-radius: 3px; }"
+            "QPushButton { padding: 8px 16px; border-radius: 4px; font-weight: bold; }"
+        );
+        
+        auto *dialogLayout = new QVBoxLayout(m_jogDialog);
+        dialogLayout->setSpacing(12);
+        dialogLayout->setContentsMargins(16, 16, 16, 16);
+        
+        // 축 선택
+        auto *axisLayout = new QHBoxLayout();
+        axisLayout->addStretch();
+        axisLayout->addWidget(new QLabel("축 선택:", m_jogDialog));
+        m_jogAxisCombo = new QComboBox(m_jogDialog);
+        m_jogAxisCombo->setMinimumWidth(200);
+        axisLayout->addWidget(m_jogAxisCombo);
+        axisLayout->addStretch();
+        dialogLayout->addLayout(axisLayout);
+        
+        // 속도 입력
+        auto *speedLayout = new QHBoxLayout();
+        speedLayout->addStretch();
+        speedLayout->addWidget(new QLabel("속도:", m_jogDialog));
+        m_jogSpeedSpinBox = new QDoubleSpinBox(m_jogDialog);
+        m_jogSpeedSpinBox->setRange(0.1, 100.0);
+        m_jogSpeedSpinBox->setValue(10.0);
+        m_jogSpeedSpinBox->setDecimals(1);
+        m_jogSpeedSpinBox->setSuffix(" deg/s");
+        m_jogSpeedSpinBox->setMinimumWidth(150);
+        speedLayout->addWidget(m_jogSpeedSpinBox);
+        speedLayout->addStretch();
+        dialogLayout->addLayout(speedLayout);
+        
+        // CW/CCW 버튼
+        auto *jogBtnLayout = new QHBoxLayout();
+        jogBtnLayout->setSpacing(12);
+        m_jogCCWBtn = new QPushButton("CCW", m_jogDialog);
+        m_jogCCWBtn->setStyleSheet("QPushButton { background: #1976D2; color: white; padding: 12px 24px; font-size: 14px; } QPushButton:hover { background: #2196F3; }");
+        m_jogCCWBtn->setMinimumWidth(100);
+        m_jogCCWBtn->setMinimumHeight(45);
+        
+        m_jogCWBtn = new QPushButton("CW", m_jogDialog);
+        m_jogCWBtn->setStyleSheet("QPushButton { background: #1976D2; color: white; padding: 12px 24px; font-size: 14px; } QPushButton:hover { background: #2196F3; }");
+        m_jogCWBtn->setMinimumWidth(100);
+        m_jogCWBtn->setMinimumHeight(45);
+        
+        // 버튼을 누르고 있을 때만 조그운전 (pressed/released 시그널 사용)
+        connect(m_jogCWBtn, &QPushButton::pressed, this, &MainWindow::onJogCW);
+        connect(m_jogCWBtn, &QPushButton::released, this, &MainWindow::onJogStop);
+        connect(m_jogCCWBtn, &QPushButton::pressed, this, &MainWindow::onJogCCW);
+        connect(m_jogCCWBtn, &QPushButton::released, this, &MainWindow::onJogStop);
+        
+        jogBtnLayout->addStretch();
+        jogBtnLayout->addWidget(m_jogCCWBtn);
+        jogBtnLayout->addWidget(m_jogCWBtn);
+        jogBtnLayout->addStretch();
+        dialogLayout->addLayout(jogBtnLayout);
+        
+        // 닫기 버튼
+        auto *closeBtnLayout = new QHBoxLayout();
+        closeBtnLayout->addStretch();
+        auto *closeBtn = new QPushButton("닫기", m_jogDialog);
+        closeBtn->setStyleSheet("QPushButton { background: #455A64; color: white; } QPushButton:hover { background: #607D8B; }");
+        closeBtn->setMinimumWidth(100);
+        connect(closeBtn, &QPushButton::clicked, m_jogDialog, &QDialog::accept);
+        closeBtnLayout->addWidget(closeBtn);
+        closeBtnLayout->addStretch();
+        dialogLayout->addLayout(closeBtnLayout);
+        
+        // 다이얼로그가 닫힐 때 조그운전 정지
+        connect(m_jogDialog, &QDialog::finished, this, [this](int) {
+            if (m_currentJogAxis >= 0) {
+                onJogStop();
+            }
+        });
+    }
+    
+    // 축 목록 업데이트
+    if (m_jogAxisCombo) {
+        m_jogAxisCombo->clear();
+        for (int i = 0; i < m_axisModel.count(); ++i) {
+            const AxisConfig &axis = m_axisModel.getAxis(i);
+            m_jogAxisCombo->addItem(QString("[%1] %2").arg(axis.axisNumber).arg(axis.axisName), axis.axisNumber);
+        }
+        
+        // 축 목록이 비어있으면 경고
+        if (m_jogAxisCombo->count() == 0) {
+            QMessageBox::warning(this, "경고", "사용 가능한 축이 없습니다.");
+            return;
+        }
+    }
+    
+    // 다이얼로그 표시
+    m_jogDialog->exec();
+}
+
+void MainWindow::onJogCW()
+{
+    if (!m_engine || !m_jogAxisCombo) return;
+    
+    int axisIndex = m_jogAxisCombo->currentIndex();
+    if (axisIndex < 0) return;
+    
+    int axisNumber = m_jogAxisCombo->currentData().toInt();
+    double speed = m_jogSpeedSpinBox->value();
+    
+    m_currentJogAxis = axisNumber;
+    m_engine->jogCW(axisNumber, speed);
+}
+
+void MainWindow::onJogCCW()
+{
+    if (!m_engine || !m_jogAxisCombo) return;
+    
+    int axisIndex = m_jogAxisCombo->currentIndex();
+    if (axisIndex < 0) return;
+    
+    int axisNumber = m_jogAxisCombo->currentData().toInt();
+    double speed = m_jogSpeedSpinBox->value();
+    
+    m_currentJogAxis = axisNumber;
+    m_engine->jogCCW(axisNumber, speed);
+}
+
+void MainWindow::onJogStop()
+{
+    if (!m_engine || m_currentJogAxis < 0) return;
+    
+    m_engine->jogStop(m_currentJogAxis);
+    m_currentJogAxis = -1;
+}
+
+void MainWindow::onLogView()
+{
+    // 로그 패널 표시/숨김 토글
+    if (m_logPanel) {
+        m_logPanel->setVisible(!m_logPanel->isVisible());
+    }
+}
+
+void MainWindow::onLogClear()
+{
+    if (m_logPanel) {
+        m_logPanel->clearAll();
+        LogEntry log;
+        log.timestamp = QDateTime::currentDateTime();
+        log.level = ErrorLevel::Info;
+        log.source = "Menu";
+        log.message = "Logs cleared";
+        m_logPanel->addLog(log);
+    }
+}
+
+void MainWindow::onLogExport()
+{
+    // 파일 저장 다이얼로그
+    QString defaultFileName = "logs_" + QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss");
+    QString filePath = QFileDialog::getSaveFileName(
+        this,
+        "로그 내보내기",
+        defaultFileName,
+        "텍스트 파일 (*.txt);;CSV 파일 (*.csv);;모든 파일 (*.*)"
+    );
+    
+    // 사용자가 취소한 경우
+    if (filePath.isEmpty()) {
+        return;
+    }
+    
+    // 파일 확장자 확인 및 추가
+    QFileInfo fileInfo(filePath);
+    QString suffix = fileInfo.suffix().toLower();
+    
+    // 확장자가 없으면 기본값 설정
+    if (suffix.isEmpty()) {
+        // 필터에서 선택한 형식에 따라 확장자 추가
+        // (QFileDialog는 선택한 필터에 따라 자동으로 확장자를 추가하지만, 확실하게 하기 위해)
+        filePath += ".txt";
+        suffix = "txt";
+    }
+    
+    bool success = false;
+    
+    // 파일 형식에 따라 적절한 함수 호출
+    if (suffix == "csv") {
+        success = m_errorMgr.exportLogsToCSV(filePath);
+    } else {
+        // txt 또는 기타 형식은 텍스트 파일로
+        success = m_errorMgr.exportLogsToFile(filePath);
+    }
+    
+    // 결과 메시지 표시
+    if (success) {
+        QMessageBox::information(
+            this,
+            "내보내기 완료",
+            QString("로그가 성공적으로 내보내기되었습니다.\n경로: %1").arg(filePath)
+        );
+        
+        // 로그에 기록
+        if (m_logPanel) {
+            LogEntry log;
+            log.timestamp = QDateTime::currentDateTime();
+            log.level = ErrorLevel::Info;
+            log.source = "Menu";
+            log.message = QString("로그 내보내기 완료: %1").arg(filePath);
+            m_logPanel->addLog(log);
+        }
+    } else {
+        QMessageBox::warning(
+            this,
+            "내보내기 실패",
+            QString("로그 내보내기에 실패했습니다.\n경로: %1").arg(filePath)
+        );
+    }
+}
+
+void MainWindow::onLogSettings()
+{
+    // TODO: 로그 설정 다이얼로그 구현
+    if (m_logPanel) {
+        LogEntry log;
+        log.timestamp = QDateTime::currentDateTime();
+        log.level = ErrorLevel::Info;
+        log.source = "Menu";
+        log.message = "Log Settings menu selected";
+        m_logPanel->addLog(log);
+    }
+}
+
+void MainWindow::onSettingsGeneral()
+{
+    // TODO: 일반 설정 다이얼로그 구현
+    if (m_logPanel) {
+        LogEntry log;
+        log.timestamp = QDateTime::currentDateTime();
+        log.level = ErrorLevel::Info;
+        log.source = "Menu";
+        log.message = "General Settings menu selected";
+        m_logPanel->addLog(log);
+    }
+}
+
+void MainWindow::onSettingsAxis()
+{
+    // 축 설정 페이지로 이동
+    if (m_navList) {
+        m_navList->setCurrentRow(PAGE_AXIS_CONFIG);
+    }
+}
+
+void MainWindow::onSettingsNetwork()
+{
+    // TODO: 네트워크 설정 다이얼로그 구현
+    if (m_logPanel) {
+        LogEntry log;
+        log.timestamp = QDateTime::currentDateTime();
+        log.level = ErrorLevel::Info;
+        log.source = "Menu";
+        log.message = "Network Settings menu selected";
+        m_logPanel->addLog(log);
+    }
+}
+
+void MainWindow::onSettingsAppearance()
+{
+    // TODO: 외관 설정 다이얼로그 구현
+    if (m_logPanel) {
+        LogEntry log;
+        log.timestamp = QDateTime::currentDateTime();
+        log.level = ErrorLevel::Info;
+        log.source = "Menu";
+        log.message = "Appearance Settings menu selected";
+        m_logPanel->addLog(log);
+    }
+}
+
+void MainWindow::onFileOpen()
+{
+    QString filePath = QFileDialog::getOpenFileName(
+        this,
+        "Open Project",
+        "",
+        "PRISM Project Files (*.prism);;All Files (*.*)"
+    );
+    
+    if (!filePath.isEmpty()) {
+        loadProject(filePath);
+    }
+}
+
+void MainWindow::onFileSave()
+{
+    if (m_currentProjectPath.isEmpty()) {
+        onFileSaveAs();
+    } else {
+        saveProject(m_currentProjectPath);
+    }
+}
+
+void MainWindow::onFileSaveAs()
+{
+    QString filePath = QFileDialog::getSaveFileName(
+        this,
+        "Save Project As",
+        "",
+        "PRISM Project Files (*.prism);;All Files (*.*)"
+    );
+    
+    if (!filePath.isEmpty()) {
+        // 확장자 추가
+        if (!filePath.endsWith(".prism", Qt::CaseInsensitive)) {
+            filePath += ".prism";
+        }
+        m_currentProjectPath = filePath;
+        saveProject(filePath);
+    }
+}
+
+void MainWindow::saveProject(const QString &filePath)
+{
+    QJsonObject project;
+    project["version"] = "1.0";
+    project["savedAt"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+    
+    // 축 설정 저장
+    project["axisConfig"] = m_axisModel.toJson();
+    
+    // 세션 및 모션 데이터 저장
+    project["sessionManager"] = m_sessionMgr.toJson();
+    
+    // 시스템 상태 저장
+    if (m_stateMgr) {
+        project["systemState"] = m_stateMgr->toJson();
+    }
+    
+    // 에러 및 로그 저장
+    project["errorManager"] = m_errorMgr.toJson();
+    
+    // JSON 파일로 저장
+    QJsonDocument doc(project);
+    QFile file(filePath);
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(doc.toJson(QJsonDocument::Indented));
+        file.close();
+        
+        // 윈도우 제목 업데이트
+        QString fileName = QFileInfo(filePath).fileName();
+        setWindowTitle(QString("PRISM MCS - Motor Control System - %1").arg(fileName));
+        
+        if (m_logPanel) {
+            LogEntry log;
+            log.timestamp = QDateTime::currentDateTime();
+            log.level = ErrorLevel::Info;
+            log.source = "File";
+            log.message = QString("Project saved: %1").arg(fileName);
+            m_logPanel->addLog(log);
+        }
+    } else {
+        QMessageBox::critical(this, "Save Error", 
+            QString("Failed to save project:\n%1").arg(file.errorString()));
+    }
+}
+
+void MainWindow::loadProject(const QString &filePath)
+{
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        QMessageBox::critical(this, "Load Error", 
+            QString("Failed to open project file:\n%1").arg(file.errorString()));
+        return;
+    }
+    
+    QByteArray data = file.readAll();
+    file.close();
+    
+    QJsonParseError error;
+    QJsonDocument doc = QJsonDocument::fromJson(data, &error);
+    
+    if (error.error != QJsonParseError::NoError) {
+        QMessageBox::critical(this, "Load Error", 
+            QString("Failed to parse project file:\n%1").arg(error.errorString()));
+        return;
+    }
+    
+    QJsonObject project = doc.object();
+    
+    // 축 설정 불러오기
+    if (project.contains("axisConfig")) {
+        m_axisModel = AxisConfigModel::fromJson(project["axisConfig"].toObject());
+        
+        // 페이지에 모델 설정
+        if (m_axisConfigPage) m_axisConfigPage->setAxisModel(&m_axisModel);
+        if (m_rangeLimitPage) m_rangeLimitPage->setAxisModel(&m_axisModel);
+        if (m_initPage) m_initPage->setAxisModel(&m_axisModel);
+        if (m_recordingPage) m_recordingPage->setAxisModel(&m_axisModel);
+        if (m_motionBuilderPage) m_motionBuilderPage->setAxisModel(&m_axisModel);
+        if (m_operationPage) m_operationPage->setAxisModel(&m_axisModel);
+        if (m_axisStatusPanel) m_axisStatusPanel->setAxisModel(&m_axisModel);
+        if (m_engine) m_engine->setAxisConfigModel(&m_axisModel);
+        
+        onConfigurationChanged();
+    }
+    
+    // 세션 및 모션 데이터 불러오기
+    if (project.contains("sessionManager")) {
+        m_sessionMgr.fromJson(project["sessionManager"].toObject());
+        
+        // 페이지에 세션 매니저 설정
+        if (m_recordingPage) m_recordingPage->setSessionManager(&m_sessionMgr);
+        if (m_motionBuilderPage) {
+            m_motionBuilderPage->setSessionManager(&m_sessionMgr);
+            m_motionBuilderPage->updateSessionList();
+        }
+        if (m_operationPage) {
+            m_operationPage->setSessionManager(&m_sessionMgr);
+            m_operationPage->updateMotionPreview();
+        }
+    }
+    
+    // 시스템 상태 불러오기
+    if (project.contains("systemState") && m_stateMgr) {
+        m_stateMgr->fromJson(project["systemState"].toObject());
+        updateNavigation();
+    }
+    
+    // 에러 및 로그 불러오기
+    if (project.contains("errorManager")) {
+        m_errorMgr.fromJson(project["errorManager"].toObject());
+        
+        // 로그 패널에 로그 추가
+        if (m_logPanel) {
+            for (const auto &log : m_errorMgr.logs()) {
+                m_logPanel->addLog(log);
+            }
+            for (const auto &error : m_errorMgr.errors()) {
+                m_logPanel->addError(error);
+            }
+        }
+    }
+    
+    m_currentProjectPath = filePath;
+    QString fileName = QFileInfo(filePath).fileName();
+    setWindowTitle(QString("PRISM MCS - Motor Control System - %1").arg(fileName));
+    
+    if (m_logPanel) {
+        LogEntry log;
+        log.timestamp = QDateTime::currentDateTime();
+        log.level = ErrorLevel::Info;
+        log.source = "File";
+        log.message = QString("Project loaded: %1").arg(fileName);
+        m_logPanel->addLog(log);
+    }
+}
+
+void MainWindow::autoLoadProject()
+{
+    // 기본 프로젝트 파일 경로 (프로그램 실행 디렉토리)
+    QString defaultPath = QCoreApplication::applicationDirPath() + "/default.prism";
+    QFileInfo fileInfo(defaultPath);
+    
+    if (fileInfo.exists()) {
+        loadProject(defaultPath);
+        m_currentProjectPath = defaultPath;
     }
 }

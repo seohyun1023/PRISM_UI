@@ -288,6 +288,13 @@ void InitializationPage::refreshAxisList()
         state.initOrder = axis.initOrder;
         state.sensorEnabled = axis.sensorEnabled;
         state.totalSteps = 7;  // 7단계 프로세스
+        // 명시적으로 초기화 상태를 대기 상태로 설정
+        state.currentStep = 0;
+        state.progress = 0.0;
+        state.completed = false;
+        state.failed = false;
+        state.failReason.clear();
+        state.currentStepName.clear();
         m_initStates[axis.axisNumber] = state;
     }
     updateProgressDisplay();
