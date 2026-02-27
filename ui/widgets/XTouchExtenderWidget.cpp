@@ -100,6 +100,11 @@ void XTouchExtenderWidget::setScribbleColor(int channel, const QColor &color)
     update();
 }
 
+void XTouchExtenderWidget::setSlaveAxisChecker(std::function<bool(int axisNumber)> checker)
+{
+    m_slaveAxisChecker = checker;
+}
+
 const ChannelStripState &XTouchExtenderWidget::channelState(int ch) const
 {
     return m_channels[qBound(0, ch, NUM_CHANNELS - 1)];
@@ -734,8 +739,14 @@ void XTouchExtenderWidget::mousePressEvent(QMouseEvent *event)
             emit selectToggled(ch, m_channels[ch].selectOn);
         }
 
-        // 페이더 영역 드래그 시작 (SEL이 활성화된 채널만)
+        // 페이더 영역 드래그 시작 (SEL이 활성화된 채널만, 슬레이브 축은 제외)
         if (m_faderRects[ch].contains(event->pos()) && m_channels[ch].selectOn) {
+            // 슬레이브 축인지 확인 (슬레이브 축은 터치 불가)
+            if (m_channels[ch].mappedAxis >= 0 && m_slaveAxisChecker && m_slaveAxisChecker(m_channels[ch].mappedAxis)) {
+                // 슬레이브 축은 드래그 불가 - 무시
+                return;
+            }
+            
             m_draggingFader = true;
             m_draggingChannel = ch;
 

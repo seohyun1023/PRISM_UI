@@ -41,6 +41,7 @@ struct AxisConfig {
     StopErrorLevel stopErrorLevel = StopErrorLevel::ResetOnRestart;  // 에러 제어
     int initOrder = 0;              // 초기화 순서
     double allowedTorquePercent = 100.0;  // 허용 토크 퍼센트
+    double maxTorque = 5.0;         // 모터 최대 토크 (Nm) - 허용 토크 계산 기준값
     double brakeDelayMs = 0.0;      // 브레이크 지연 시간 (ms)
 
     double limitMin = -90.0;        // 모터 리미트 점 (최소)
@@ -73,6 +74,11 @@ public:
     int count() const;
     const QVector<AxisConfig>& allAxes() const;
     void clear();
+    
+    // axisNumber로 AxisConfig 찾기
+    const AxisConfig* findAxisByNumber(int axisNumber) const;
+    // axisNumber로 감속비 가져오기 (없으면 1.0 반환)
+    double getGearRatio(int axisNumber) const;
 
     QJsonObject toJson() const;
     static AxisConfigModel fromJson(const QJsonObject &json);

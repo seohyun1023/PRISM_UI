@@ -61,6 +61,10 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_recordingPage) {
             m_recordingPage->setAxisModel(&m_axisModel);
             m_recordingPage->setSessionManager(&m_sessionMgr);
+            // 슬레이브 축 체크를 위해 링크 위젯 설정
+            if (m_axisConfigPage && m_axisConfigPage->linkWidget()) {
+                m_recordingPage->setLinkWidget(m_axisConfigPage->linkWidget());
+            }
         }
         if (m_motionBuilderPage) {
             m_motionBuilderPage->setAxisModel(&m_axisModel);
@@ -494,6 +498,16 @@ void MainWindow::onRangeConfigured(int axisNumber)
 
     if (m_stateMgr->allAxesRangeConfigured(&m_axisModel)) {
         m_stateMgr->setRangeConfigComplete(true);
+    }
+
+    // 축정보입력 페이지에서 해당 축의 레인지 정보 업데이트
+    if (m_axisConfigPage) {
+        m_axisConfigPage->updateAxisRange(axisNumber);
+        
+        // 링크 설정 위젯에서도 해당 축의 레인지 정보 업데이트
+        if (m_axisConfigPage->linkWidget()) {
+            m_axisConfigPage->linkWidget()->updateAxisRange(axisNumber);
+        }
     }
 
     // 녹화 허브에서 해당 축이 매핑된 채널의 레인지 업데이트

@@ -415,6 +415,17 @@ RangeLimitPage::RangeLimitPage(EngineClient *engine, QWidget *parent)
     m_jogSimulationTimer->setInterval(100); // 100ms마다 업데이트 (10Hz)
     connect(m_jogSimulationTimer, &QTimer::timeout, this, &RangeLimitPage::onJogSimulationTimer);
 
+    // 목표 위치 이동 타이머 초기화
+    m_moveToTargetTimer = new QTimer(this);
+    m_moveToTargetTimer->setInterval(50); // 50ms마다 업데이트 (20Hz)
+    connect(m_moveToTargetTimer, &QTimer::timeout, this, &RangeLimitPage::onMoveToTargetTimer);
+    m_isMovingToTarget = false;
+
+    // 왕복테스트 타이머 (목표 도달 확인용, 50ms)
+    m_roundTripTimer = new QTimer(this);
+    m_roundTripTimer->setInterval(50);
+    connect(m_roundTripTimer, &QTimer::timeout, this, &RangeLimitPage::onRoundTripTimer);
+
     // Mock 토크 데이터 타이머 (50ms = 20Hz)
     m_mockTorqueTimer = new QTimer(this);
     m_mockTorqueTimer->setInterval(50);
@@ -452,6 +463,17 @@ void RangeLimitPage::updateMotorState(int axisNumber, const MotorState &state)
     if (axisNumber == m_selectedAxis && m_currentJogDirection != JogDirection::None) {
         m_currentJogDirection = JogDirection::None;
         m_jogSimulationTimer->stop();
+    }
+    
+    // 목표 위치 이동 중일 때는 엔진의 위치 업데이트를 무시 (시뮬레이션으로만 제어)
+    if (axisNumber == m_selectedAxis && m_isMovingToTarget) {
+        // 위치는 시뮬레이션으로만 업데이트하고, 토크 등 다른 정보는 업데이트
+        MotorState &currentState = m_motorStates[axisNumber];
+        currentState.currentTorque = state.currentTorque;
+        currentState.enabled = state.enabled;
+        currentState.controlMode = state.controlMode;
+        // currentPosition은 시뮬레이션에서만 업데이트
+        return;
     }
     
     m_motorStates[axisNumber] = state;
@@ -787,6 +809,19 @@ void RangeLimitPage::setupUi()
     auto *actionLayout = new QHBoxLayout();
     actionLayout->setSpacing(10);
 
+    // 왕복테스트 버튼 (적용 버튼 왼쪽에 배치)
+    m_roundTripBtn = new QPushButton("⇄ 왕복테스트 시작", this);
+    m_roundTripBtn->setStyleSheet(
+        "QPushButton { background: #FF6F00; color: white; font-weight: bold; "
+        "  padding: 10px 20px; border-radius: 6px; font-size: 13px; border: none; }"
+        "QPushButton:hover { background: #FF8F00; }"
+        "QPushButton:checked { background: #D32F2F; }"
+        "QPushButton:checked:hover { background: #E53935; }"
+    );
+    m_roundTripBtn->setMinimumHeight(40);
+    m_roundTripBtn->setCheckable(true);
+    connect(m_roundTripBtn, &QPushButton::clicked, this, &RangeLimitPage::onRoundTripToggle);
+
     m_applyBtn = new QPushButton("✓ 적용", this);
     m_applyBtn->setStyleSheet(
         "QPushButton { background: #1565C0; color: white; font-weight: bold; "
@@ -797,6 +832,7 @@ void RangeLimitPage::setupUi()
     connect(m_applyBtn, &QPushButton::clicked, this, &RangeLimitPage::onApplyRange);
 
     actionLayout->addStretch();
+    actionLayout->addWidget(m_roundTripBtn);
     actionLayout->addWidget(m_applyBtn);
     rightLayout->addLayout(actionLayout);
 
@@ -993,57 +1029,27 @@ void RangeLimitPage::onMoveToInitialPosition()
 {
     if (!m_engine || m_selectedAxis < 0) return;
     double targetPos = m_initialPosSpin->value();
-    double velocity = 100.0; // 기본 속도
-    m_engine->moveAbsolute(m_selectedAxis, targetPos, velocity);
     
-    // UI에서 즉시 위치 업데이트 (시뮬레이션)
-    if (!m_motorStates.contains(m_selectedAxis)) {
-        MotorState state;
-        state.axisNumber = m_selectedAxis;
-        m_motorStates[m_selectedAxis] = state;
-    }
-    m_motorStates[m_selectedAxis].currentPosition = targetPos;
-    m_motorStates[m_selectedAxis].currentVelocity = 0.0;
-    m_motorStates[m_selectedAxis].isMoving = false;
-    updatePositionDisplay(m_selectedAxis);
+    // 조그 속도로 가감속 이동
+    startMoveToTarget(targetPos);
 }
 
 void RangeLimitPage::onMoveToLimitMin()
 {
     if (!m_engine || m_selectedAxis < 0) return;
     double targetPos = m_limitMinSpin->value();
-    double velocity = 100.0; // 기본 속도
-    m_engine->moveAbsolute(m_selectedAxis, targetPos, velocity);
     
-    // UI에서 즉시 위치 업데이트 (시뮬레이션)
-    if (!m_motorStates.contains(m_selectedAxis)) {
-        MotorState state;
-        state.axisNumber = m_selectedAxis;
-        m_motorStates[m_selectedAxis] = state;
-    }
-    m_motorStates[m_selectedAxis].currentPosition = targetPos;
-    m_motorStates[m_selectedAxis].currentVelocity = 0.0;
-    m_motorStates[m_selectedAxis].isMoving = false;
-    updatePositionDisplay(m_selectedAxis);
+    // 조그 속도로 가감속 이동
+    startMoveToTarget(targetPos);
 }
 
 void RangeLimitPage::onMoveToLimitMax()
 {
     if (!m_engine || m_selectedAxis < 0) return;
     double targetPos = m_limitMaxSpin->value();
-    double velocity = 100.0; // 기본 속도
-    m_engine->moveAbsolute(m_selectedAxis, targetPos, velocity);
     
-    // UI에서 즉시 위치 업데이트 (시뮬레이션)
-    if (!m_motorStates.contains(m_selectedAxis)) {
-        MotorState state;
-        state.axisNumber = m_selectedAxis;
-        m_motorStates[m_selectedAxis] = state;
-    }
-    m_motorStates[m_selectedAxis].currentPosition = targetPos;
-    m_motorStates[m_selectedAxis].currentVelocity = 0.0;
-    m_motorStates[m_selectedAxis].isMoving = false;
-    updatePositionDisplay(m_selectedAxis);
+    // 조그 속도로 가감속 이동
+    startMoveToTarget(targetPos);
 }
 
 // 저장 버튼 핸들러
@@ -1306,13 +1312,15 @@ void RangeLimitPage::onJogSimulationTimer()
         double maxLimit = m_limitMaxSpin->value();
         
         if (maxLimit > minLimit) {
-            if (state.currentPosition <= minLimit && m_currentJogDirection == JogDirection::CCW) {
+            if (state.currentPosition < minLimit && m_currentJogDirection == JogDirection::CCW) {
+                // 하한 리미트 값까지는 허용하므로 < minLimit일 때만 정지
                 state.currentPosition = minLimit;
                 state.currentVelocity = 0.0;
                 state.isMoving = false;
                 m_currentJogDirection = JogDirection::None;
                 m_jogSimulationTimer->stop();
-            } else if (state.currentPosition >= maxLimit && m_currentJogDirection == JogDirection::CW) {
+            } else if (state.currentPosition > maxLimit && m_currentJogDirection == JogDirection::CW) {
+                // 상한 리미트 값까지는 허용하므로 > maxLimit일 때만 정지
                 state.currentPosition = maxLimit;
                 state.currentVelocity = 0.0;
                 state.isMoving = false;
@@ -1394,31 +1402,32 @@ void RangeLimitPage::checkLimitAndTorque(int axisNumber)
     bool wasTorqueExceeded = m_isTorqueExceeded;
     
     // 리미트 체크
+    // 하한/상한 리미트 값까지는 허용, 0.5도 이상 넘어갈 때만 경고
     m_isLimitExceeded = false;
     if (maxLimit > minLimit) {
-        if (state.currentPosition < minLimit || state.currentPosition > maxLimit) {
+        if (state.currentPosition < minLimit - 0.5 || state.currentPosition > maxLimit + 0.5) {
             m_isLimitExceeded = true;
         }
     }
     
-    // 토크 기준 체크 (AxisConfig에서 허용 토크 퍼센트 가져오기)
+    // 토크 기준 체크 (AxisConfig에서 허용 토크 퍼센트와 최대 토크 가져오기)
     m_isTorqueExceeded = false;
     double allowedTorquePercent = 100.0;
+    double maxTorque = 5.0;  // 기본값
     if (m_model) {
         for (int i = 0; i < m_model->count(); ++i) {
             const auto &axis = m_model->getAxis(i);
             if (axis.axisNumber == axisNumber) {
                 allowedTorquePercent = axis.allowedTorquePercent;
+                maxTorque = axis.maxTorque;  // 모터 최대 토크 값 사용
                 break;
             }
         }
     }
     
-    // 토크 기준값 계산 (허용 토크 퍼센트 기준, 예: 100% = 5.0 Nm 기준)
-    // 실제 토크 기준값은 모터 사양에 따라 다를 수 있으므로, 
-    // 여기서는 허용 퍼센트를 기준으로 절대값을 계산
-    // 예: 100% = 5.0 Nm, 50% = 2.5 Nm
-    double maxTorqueLimit = 5.0 * (allowedTorquePercent / 100.0);
+    // 토크 기준값 계산 (모터 최대 토크 * 허용 토크 퍼센트)
+    // 예: maxTorque = 10.0 Nm, allowedTorquePercent = 50% → 허용 토크 = 5.0 Nm
+    double maxTorqueLimit = maxTorque * (allowedTorquePercent / 100.0);
     double absTorque = qAbs(state.currentTorque);
     if (absTorque > maxTorqueLimit) {
         m_isTorqueExceeded = true;
@@ -1428,10 +1437,14 @@ void RangeLimitPage::checkLimitAndTorque(int axisNumber)
     QString warningText = "";
     // 리미트 초과가 처음 감지되었을 때만 팝업 표시 (!wasLimitExceeded 조건 추가)
     if (!wasLimitExceeded && m_isLimitExceeded && !m_limitWarningAcknowledged) {
-        if (state.currentPosition < minLimit) {
-            warningText = "경고: 하한 리미트 초과! 동작이 정지되었습니다.";
-        } else if (state.currentPosition > maxLimit) {
-            warningText = "경고: 상한 리미트 초과! 동작이 정지되었습니다.";
+        if (state.currentPosition < minLimit - 0.5) {
+            warningText = QString("경고: 하한 리미트를 0.5도 이상 초과했습니다! (현재: %1도, 하한: %2도) 동작이 정지되었습니다.")
+                          .arg(state.currentPosition, 0, 'f', 2)
+                          .arg(minLimit, 0, 'f', 2);
+        } else if (state.currentPosition > maxLimit + 0.5) {
+            warningText = QString("경고: 상한 리미트를 0.5도 이상 초과했습니다! (현재: %1도, 상한: %2도) 동작이 정지되었습니다.")
+                          .arg(state.currentPosition, 0, 'f', 2)
+                          .arg(maxLimit, 0, 'f', 2);
         }
         stopAllMotion(axisNumber);
         
@@ -1444,6 +1457,7 @@ void RangeLimitPage::checkLimitAndTorque(int axisNumber)
         msgBox.setStandardButtons(QMessageBox::Ok);
         msgBox.setStyleSheet(
             "QMessageBox { background: #2b2b2b; color: #eee; }"
+            "QMessageBox QLabel { background: transparent; color: #eee; }"
             "QMessageBox QPushButton { background: #1565C0; color: white; padding: 8px 20px; border-radius: 4px; }"
             "QMessageBox QPushButton:hover { background: #1976D2; }"
         );
@@ -1465,6 +1479,7 @@ void RangeLimitPage::checkLimitAndTorque(int axisNumber)
         msgBox.setStandardButtons(QMessageBox::Ok);
         msgBox.setStyleSheet(
             "QMessageBox { background: #2b2b2b; color: #eee; }"
+            "QMessageBox QLabel { background: transparent; color: #eee; }"
             "QMessageBox QPushButton { background: #1565C0; color: white; padding: 8px 20px; border-radius: 4px; }"
             "QMessageBox QPushButton:hover { background: #1976D2; }"
         );
@@ -1481,10 +1496,12 @@ void RangeLimitPage::checkLimitAndTorque(int axisNumber)
         warningText = "";
     } else if (m_isLimitExceeded && m_limitWarningAcknowledged) {
         // 경고 확인 후에도 리미트 초과 상태 유지
-        if (state.currentPosition < minLimit) {
-            warningText = "리미트 초과 (경고 확인됨)";
-        } else if (state.currentPosition > maxLimit) {
-            warningText = "리미트 초과 (경고 확인됨)";
+        if (state.currentPosition < minLimit - 0.5) {
+            warningText = QString("하한 리미트 0.5도 이상 초과 (경고 확인됨, 현재: %1도)")
+                          .arg(state.currentPosition, 0, 'f', 2);
+        } else if (state.currentPosition > maxLimit + 0.5) {
+            warningText = QString("상한 리미트 0.5도 이상 초과 (경고 확인됨, 현재: %1도)")
+                          .arg(state.currentPosition, 0, 'f', 2);
         }
     } else if (m_isTorqueExceeded && m_torqueWarningAcknowledged) {
         // 경고 확인 후에도 토크 초과 상태 유지
@@ -1521,5 +1538,300 @@ void RangeLimitPage::stopAllMotion(int axisNumber)
             m_motorStates[axisNumber].currentVelocity = 0.0;
             m_motorStates[axisNumber].isMoving = false;
         }
+    }
+    
+    // 목표 위치 이동 정지
+    if (m_isMovingToTarget && m_selectedAxis == axisNumber) {
+        stopMoveToTarget();
+    }
+    
+    // 왕복테스트 정지
+    if (m_isRoundTripRunning && m_selectedAxis == axisNumber) {
+        m_isRoundTripRunning = false;
+        m_roundTripTimer->stop();
+        m_roundTripBtn->setText("⇄ 왕복테스트 시작");
+        m_roundTripBtn->setChecked(false);
+        m_roundTripBtn->setStyleSheet(
+            "QPushButton { background: #FF6F00; color: white; font-weight: bold; "
+            "  padding: 10px 20px; border-radius: 6px; font-size: 13px; border: none; }"
+            "QPushButton:hover { background: #FF8F00; }"
+        );
+    }
+}
+
+void RangeLimitPage::startMoveToTarget(double targetPos)
+{
+    if (!m_engine || m_selectedAxis < 0) return;
+    
+    // 기존 목표 이동 중이면 정지
+    if (m_isMovingToTarget) {
+        stopMoveToTarget();
+    }
+    
+    // 기존 조그 이동 정지
+    if (m_currentJogDirection != JogDirection::None) {
+        m_engine->jogStop(m_selectedAxis);
+        m_currentJogDirection = JogDirection::None;
+        m_jogSimulationTimer->stop();
+    }
+    
+    // 모터 상태 초기화
+    if (!m_motorStates.contains(m_selectedAxis)) {
+        MotorState state;
+        state.axisNumber = m_selectedAxis;
+        state.currentPosition = 0.0;
+        state.currentVelocity = 0.0;
+        m_motorStates[m_selectedAxis] = state;
+    }
+    
+    double startPos = m_motorStates[m_selectedAxis].currentPosition;
+    m_startPosition = startPos;
+    m_targetPosition = targetPos;
+    m_totalDistance = qAbs(m_targetPosition - m_startPosition);
+    
+    // 거리가 너무 작으면 즉시 도달
+    if (m_totalDistance < 0.01) {
+        m_motorStates[m_selectedAxis].currentPosition = m_targetPosition;
+        m_motorStates[m_selectedAxis].currentVelocity = 0.0;
+        m_motorStates[m_selectedAxis].isMoving = false;
+        updatePositionDisplay(m_selectedAxis);
+        emit motorStateChanged(m_selectedAxis, m_motorStates[m_selectedAxis]);
+        return;
+    }
+    
+    // 조그 속도 가져오기
+    m_maxVelocity = m_jogVelocitySpin->value(); // deg/s
+    
+    // 가속도/감속도 설정 (조그 속도의 3배 → 빠른 가감속)
+    m_acceleration = m_maxVelocity * 3.0;  // deg/s²
+    m_deceleration = m_maxVelocity * 3.0;  // deg/s²
+    
+    // 초기 상태 설정
+    m_currentVelocity = 0.0;
+    qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
+    m_moveStartTime = currentTime;
+    m_lastMoveUpdateTime = currentTime;
+    m_isMovingToTarget = true;
+    
+    // 타이머 시작 (시뮬레이션으로만 위치 추적)
+    m_moveToTargetTimer->start();
+    
+    // 모터 상태 업데이트
+    m_motorStates[m_selectedAxis].isMoving = true;
+    updatePositionDisplay(m_selectedAxis);
+    emit motorStateChanged(m_selectedAxis, m_motorStates[m_selectedAxis]);
+}
+
+void RangeLimitPage::stopMoveToTarget()
+{
+    if (!m_isMovingToTarget) return;
+    
+    m_isMovingToTarget = false;
+    m_currentVelocity = 0.0;
+    m_moveToTargetTimer->stop();
+    
+    if (m_selectedAxis >= 0 && m_motorStates.contains(m_selectedAxis)) {
+        MotorState &state = m_motorStates[m_selectedAxis];
+        state.currentVelocity = 0.0;
+        state.isMoving = false;
+        updatePositionDisplay(m_selectedAxis);
+        emit motorStateChanged(m_selectedAxis, state);
+    }
+}
+
+void RangeLimitPage::onMoveToTargetTimer()
+{
+    if (!m_isMovingToTarget || m_selectedAxis < 0) {
+        m_moveToTargetTimer->stop();
+        return;
+    }
+    
+    if (!m_motorStates.contains(m_selectedAxis)) {
+        stopMoveToTarget();
+        return;
+    }
+    
+    MotorState &state = m_motorStates[m_selectedAxis];
+    qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
+    qint64 deltaTime = currentTime - m_lastMoveUpdateTime;
+    
+    // deltaTime이 0 이하이거나 너무 크면 재설정
+    if (deltaTime <= 0 || deltaTime > 1000) {
+        m_lastMoveUpdateTime = currentTime;
+        return;
+    }
+    
+    double dt = deltaTime / 1000.0; // 초 단위
+    
+    // 이동 방향 결정
+    double direction = (m_targetPosition > m_startPosition) ? 1.0 : -1.0;
+    
+    // 현재 위치와 남은 거리
+    double currentPos = state.currentPosition;
+    double remainingDistance = qAbs(m_targetPosition - currentPos);
+    
+    // 목표 위치에 도달했는지 확인
+    if (remainingDistance < 0.05) {
+        state.currentPosition = m_targetPosition;
+        state.currentVelocity = 0.0;
+        state.isMoving = false;
+        m_isMovingToTarget = false;
+        m_moveToTargetTimer->stop();
+        updatePositionDisplay(m_selectedAxis);
+        emit motorStateChanged(m_selectedAxis, state);
+        return;
+    }
+    
+    // 현재 속도에서 정지까지 필요한 감속 거리: v²/(2a)
+    double decelDistNeeded = (m_currentVelocity * m_currentVelocity) / (2.0 * m_deceleration);
+    
+    // 속도 프로파일 계산 (시간 기반 가감속)
+    if (remainingDistance <= decelDistNeeded + 0.1) {
+        // 감속 구간: 속도 감소
+        m_currentVelocity -= m_deceleration * dt;
+        if (m_currentVelocity < 0.5) m_currentVelocity = 0.5; // 최소 속도 보장 (정지하지 않도록)
+    } else if (m_currentVelocity < m_maxVelocity) {
+        // 가속 구간: 속도 증가
+        m_currentVelocity += m_acceleration * dt;
+        if (m_currentVelocity > m_maxVelocity) m_currentVelocity = m_maxVelocity;
+    } else {
+        // 등속 구간
+        m_currentVelocity = m_maxVelocity;
+    }
+    
+    // 위치 업데이트
+    double deltaPosition = m_currentVelocity * dt * direction;
+    state.currentPosition += deltaPosition;
+    state.currentVelocity = m_currentVelocity * direction;
+    
+    // 목표 위치를 넘지 않도록 제한
+    if (direction > 0 && state.currentPosition >= m_targetPosition) {
+        state.currentPosition = m_targetPosition;
+        state.currentVelocity = 0.0;
+        state.isMoving = false;
+        m_isMovingToTarget = false;
+        m_moveToTargetTimer->stop();
+        updatePositionDisplay(m_selectedAxis);
+        emit motorStateChanged(m_selectedAxis, state);
+        return;
+    } else if (direction < 0 && state.currentPosition <= m_targetPosition) {
+        state.currentPosition = m_targetPosition;
+        state.currentVelocity = 0.0;
+        state.isMoving = false;
+        m_isMovingToTarget = false;
+        m_moveToTargetTimer->stop();
+        updatePositionDisplay(m_selectedAxis);
+        emit motorStateChanged(m_selectedAxis, state);
+        return;
+    }
+    
+    // 리미트 및 토크 체크
+    checkLimitAndTorque(m_selectedAxis);
+    
+    // 경고가 발생했고 확인되지 않았으면 정지
+    if ((m_isLimitExceeded && !m_limitWarningAcknowledged) || 
+        (m_isTorqueExceeded && !m_torqueWarningAcknowledged)) {
+        stopMoveToTarget();
+        return;
+    }
+    
+    // 마지막 업데이트 시간 갱신
+    m_lastMoveUpdateTime = currentTime;
+    
+    // UI 업데이트
+    state.isMoving = true;
+    updatePositionDisplay(m_selectedAxis);
+    emit motorStateChanged(m_selectedAxis, state);
+}
+
+// =====================================================
+//  왕복테스트 기능
+// =====================================================
+void RangeLimitPage::onRoundTripToggle()
+{
+    if (m_isRoundTripRunning) {
+        // === 왕복테스트 종료 ===
+        m_isRoundTripRunning = false;
+        m_roundTripTimer->stop();
+
+        // 현재 진행 중인 이동도 정지
+        if (m_isMovingToTarget) {
+            stopMoveToTarget();
+        }
+        if (m_currentJogDirection != JogDirection::None) {
+            onJogStop();
+        }
+
+        // 버튼 텍스트/스타일 복원
+        m_roundTripBtn->setText("⇄ 왕복테스트 시작");
+        m_roundTripBtn->setChecked(false);
+        m_roundTripBtn->setStyleSheet(
+            "QPushButton { background: #FF6F00; color: white; font-weight: bold; "
+            "  padding: 10px 20px; border-radius: 6px; font-size: 13px; border: none; }"
+            "QPushButton:hover { background: #FF8F00; }"
+        );
+    } else {
+        // === 왕복테스트 시작 ===
+        if (m_selectedAxis < 0) return;
+
+        double limitMin = m_limitMinSpin->value();
+        double limitMax = m_limitMaxSpin->value();
+
+        // MIN == MAX이면 의미 없음
+        if (qAbs(limitMax - limitMin) < 0.01) return;
+
+        m_isRoundTripRunning = true;
+
+        // 버튼 텍스트/스타일 변경
+        m_roundTripBtn->setText("■ 왕복테스트 종료");
+        m_roundTripBtn->setChecked(true);
+        m_roundTripBtn->setStyleSheet(
+            "QPushButton { background: #D32F2F; color: white; font-weight: bold; "
+            "  padding: 10px 20px; border-radius: 6px; font-size: 13px; border: none; }"
+            "QPushButton:hover { background: #E53935; }"
+        );
+
+        // 현재 위치에서 MIN 방향으로 먼저 이동
+        m_roundTripPhase = RoundTripPhase::ToMin;
+        startRoundTripLeg();
+
+        // 모니터링 타이머 시작 (목표 도달 감지용)
+        m_roundTripTimer->start();
+    }
+}
+
+void RangeLimitPage::startRoundTripLeg()
+{
+    if (!m_isRoundTripRunning || m_selectedAxis < 0) return;
+
+    double target = 0.0;
+    if (m_roundTripPhase == RoundTripPhase::ToMin) {
+        target = m_limitMinSpin->value();
+    } else {
+        target = m_limitMaxSpin->value();
+    }
+
+    // startMoveToTarget 내부에서 조그속도를 사용하여 가감속 이동
+    startMoveToTarget(target);
+}
+
+void RangeLimitPage::onRoundTripTimer()
+{
+    if (!m_isRoundTripRunning) {
+        m_roundTripTimer->stop();
+        return;
+    }
+
+    // 목표 위치 이동이 완료되었는지 확인
+    if (!m_isMovingToTarget) {
+        // 방향 전환
+        if (m_roundTripPhase == RoundTripPhase::ToMin) {
+            m_roundTripPhase = RoundTripPhase::ToMax;
+        } else {
+            m_roundTripPhase = RoundTripPhase::ToMin;
+        }
+
+        // 다음 구간 이동 시작
+        startRoundTripLeg();
     }
 }

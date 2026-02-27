@@ -8,6 +8,7 @@
 #include <QMap>
 #include <QTimer>
 #include <QColor>
+#include <functional>
 
 // 채널 스트립 하나의 상태
 struct ChannelStripState {
@@ -51,6 +52,9 @@ public:
 
     // MIDI CC 데이터 수신 처리
     void onMidiCC(int channel, int cc, int value);
+    
+    // 슬레이브 축 체크 콜백 설정 (슬레이브 축은 터치 불가)
+    void setSlaveAxisChecker(std::function<bool(int axisNumber)> checker);
 
 signals:
     void faderMoved(int channel, int value);
@@ -100,6 +104,9 @@ private:
 
     // 채널별 기본 스크리블 색상 (실제 X-Touch 처럼)
     static const QColor s_defaultScribbleColors[NUM_CHANNELS];
+    
+    // 슬레이브 축 체크 콜백
+    std::function<bool(int axisNumber)> m_slaveAxisChecker;
 };
 
 #endif // XTOUCHEXTENDERWIDGET_H

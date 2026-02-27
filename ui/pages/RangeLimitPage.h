@@ -110,6 +110,9 @@ private slots:
     void onJogCCWReleased();
     void onJogSimulationTimer();
     void onMockTorqueTimer();
+    void onMoveToTargetTimer();  // 목표 위치 이동 타이머
+    void onRoundTripToggle();    // 왕복테스트 시작/종료 토글
+    void onRoundTripTimer();     // 왕복테스트 타이머
 
 private:
     void setupUi();
@@ -145,6 +148,7 @@ private:
     QPushButton *m_saveLimitMaxBtn;    // 리미트 Max 저장 버튼
     QPushButton *m_saveInitPosBtn;      // 초기위치 저장 버튼
     QPushButton *m_applyBtn;
+    QPushButton *m_roundTripBtn;          // 왕복테스트 버튼
 
     // 조그운전 UI
     QPushButton *m_jogCWBtn;
@@ -159,6 +163,19 @@ private:
     enum class JogDirection { None, CW, CCW };
     JogDirection m_currentJogDirection = JogDirection::None;
     qint64 m_lastJogUpdateTime = 0;
+    
+    // 목표 위치 이동 (가감속 포함)
+    QTimer *m_moveToTargetTimer;
+    double m_targetPosition = 0.0;      // 목표 위치
+    double m_startPosition = 0.0;       // 시작 위치
+    double m_currentVelocity = 0.0;     // 현재 속도 (deg/s, 절대값)
+    double m_maxVelocity = 0.0;         // 최대 속도 (조그 속도)
+    double m_acceleration = 0.0;        // 가속도 (deg/s²)
+    double m_deceleration = 0.0;        // 감속도 (deg/s²)
+    double m_totalDistance = 0.0;       // 총 이동 거리
+    qint64 m_moveStartTime = 0;         // 이동 시작 시간
+    qint64 m_lastMoveUpdateTime = 0;    // 마지막 업데이트 시간
+    bool m_isMovingToTarget = false;    // 목표 위치 이동 중 여부
 
     // Mock 토크 데이터
     QTimer *m_mockTorqueTimer;
@@ -172,6 +189,15 @@ private:
     
     void checkLimitAndTorque(int axisNumber);
     void stopAllMotion(int axisNumber);
+    void startMoveToTarget(double targetPos);  // 목표 위치로 가감속 이동 시작
+    void stopMoveToTarget();                    // 목표 위치 이동 정지
+
+    // 왕복테스트
+    QTimer *m_roundTripTimer = nullptr;
+    bool m_isRoundTripRunning = false;         // 왕복테스트 실행 중 여부
+    enum class RoundTripPhase { ToMin, ToMax };
+    RoundTripPhase m_roundTripPhase = RoundTripPhase::ToMin;  // 현재 왕복 방향
+    void startRoundTripLeg();                  // 왕복 한 구간 이동 시작
 };
 
 #endif // RANGELIMITPAGE_H

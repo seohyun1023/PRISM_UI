@@ -14,6 +14,7 @@ QJsonObject AxisConfig::toJson() const
     obj["stopErrorLevel"] = stopErrorLevelToString(stopErrorLevel);
     obj["initOrder"] = initOrder;
     obj["allowedTorquePercent"] = allowedTorquePercent;
+    obj["maxTorque"] = maxTorque;
     obj["brakeDelayMs"] = brakeDelayMs;
     obj["limitMin"] = limitMin;
     obj["limitMax"] = limitMax;
@@ -52,6 +53,7 @@ AxisConfig AxisConfig::fromJson(const QJsonObject &json)
     }
     cfg.initOrder = json["initOrder"].toInt(0);
     cfg.allowedTorquePercent = json["allowedTorquePercent"].toDouble(100.0);
+    cfg.maxTorque = json["maxTorque"].toDouble(5.0);  // 기본값 5.0 Nm
     cfg.brakeDelayMs = json["brakeDelayMs"].toDouble(0.0);
     cfg.limitMin = json["limitMin"].toDouble(-90.0);
     cfg.limitMax = json["limitMax"].toDouble(90.0);
@@ -170,6 +172,22 @@ const QVector<AxisConfig>& AxisConfigModel::allAxes() const
 void AxisConfigModel::clear()
 {
     m_axes.clear();
+}
+
+const AxisConfig* AxisConfigModel::findAxisByNumber(int axisNumber) const
+{
+    for (const auto &axis : m_axes) {
+        if (axis.axisNumber == axisNumber) {
+            return &axis;
+        }
+    }
+    return nullptr;
+}
+
+double AxisConfigModel::getGearRatio(int axisNumber) const
+{
+    const AxisConfig* axis = findAxisByNumber(axisNumber);
+    return axis ? axis->gearRatio : 1.0;
 }
 
 QJsonObject AxisConfigModel::toJson() const

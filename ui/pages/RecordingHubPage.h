@@ -36,6 +36,7 @@ public:
 
     void setAxisModel(AxisConfigModel *model);
     void setSessionManager(SessionManager *sessionMgr);
+    void setLinkWidget(class AxisLinkWidget *linkWidget);  // 슬레이브 축 체크용
     void updateMotorState(int axisNumber, const MotorState &state);
     void updateAxisRange(int axisNumber);  // 레인지 설정 변경 시 호출
     

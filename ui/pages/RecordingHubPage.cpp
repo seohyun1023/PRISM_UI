@@ -1,6 +1,7 @@
 #include "RecordingHubPage.h"
 #include "../widgets/XTouchExtenderWidget.h"
 #include "../widgets/MotionPreviewWidget.h"
+#include "../widgets/AxisLinkWidget.h"
 #include "../../core/MotionData.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -57,6 +58,16 @@ RecordingHubPage::RecordingHubPage(EngineClient *engine, QWidget *parent)
                 // 재생 위치 변경은 엔진에서 처리해야 함
                 // 현재는 시각적 표시만 업데이트
             }
+        });
+    }
+}
+
+void RecordingHubPage::setLinkWidget(AxisLinkWidget *linkWidget)
+{
+    // XTouch 위젯에 슬레이브 축 체크 콜백 설정
+    if (m_xtouchWidget && linkWidget) {
+        m_xtouchWidget->setSlaveAxisChecker([linkWidget](int axisNumber) -> bool {
+            return linkWidget->isSlaveAxis(axisNumber);
         });
     }
 }
@@ -453,6 +464,15 @@ void RecordingHubPage::setupUi()
         }
     });
 
+    // 슬레이브 축 체크 콜백을 XTouch 위젯에 설정 (슬레이브 축은 터치 불가)
+    // EngineClient에 이미 슬레이브 체크 콜백이 설정되어 있으므로, 
+    // RecordingHubPage에서도 같은 방식으로 체크할 수 있도록 설정
+    // MainWindow를 통해 AxisConfigPage의 linkWidget에 접근하거나,
+    // EngineClient의 슬레이브 체크를 재사용할 수 있도록 해야 함
+    // 일단은 RecordingHubPage에서 직접 체크할 수 없으므로,
+    // XTouch 위젯에서 EngineClient의 moveAbsolute를 호출할 때 자동으로 차단됨
+    // 하지만 터치 자체를 막으려면 여기서 설정해야 함
+    
     // 페이더 드래그 시: 모터 위치가 직접 전달됨 → 엔진에 이동 명령 + 모션 프리뷰 즉시 갱신
     connect(m_xtouchWidget, &XTouchExtenderWidget::faderPositionChanged, this, [this](int ch, double position) {
         const auto &chState = m_xtouchWidget->channelState(ch);

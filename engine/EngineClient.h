@@ -5,6 +5,8 @@
 #include <QLocalSocket>
 #include <QTimer>
 #include <QMap>
+#include <functional>
+#include <utility>
 
 #include "Protocol.h"
 #include "../core/MotorState.h"
@@ -53,6 +55,7 @@ public:
     void enableMotor(int axisNumber);
     void disableMotor(int axisNumber);
     void moveAbsolute(int axisNumber, double position, double velocity);
+    void moveAbsoluteInternal(int axisNumber, double position, double velocity);  // 내부용: 슬레이브 체크 없이 이동
     void moveRelative(int axisNumber, double distance, double velocity);
     void stop(int axisNumber);
     void emergencyStop();
@@ -82,6 +85,14 @@ public:
     
     // 축 설정 모델 설정 (초기화 시 센서 정보 확인용)
     void setAxisConfigModel(AxisConfigModel *model);
+    
+    // 슬레이브 축 체크를 위한 콜백 함수 타입
+    using SlaveAxisChecker = std::function<bool(int axisNumber)>;
+    // 슬레이브 축 이동 시 마스터 축 번호와 위치를 계산하는 콜백
+    // 반환값: (마스터 축 번호, 마스터 위치), 슬레이브가 아니면 (-1, 0.0)
+    using SlaveToMasterCalculator = std::function<std::pair<int, double>(int slaveAxis, double slavePosition)>;
+    void setSlaveAxisChecker(SlaveAxisChecker checker);
+    void setSlaveToMasterCalculator(SlaveToMasterCalculator calculator);
 
 signals:
     void connectionStateChanged(ConnectionState state);
@@ -146,6 +157,8 @@ private:
     QMap<int, MotorState> m_motorStates;
     QString m_serverName;
     AxisConfigModel *m_axisConfigModel = nullptr;  // 축 설정 모델 (초기화 시 센서 정보 확인용)
+    SlaveAxisChecker m_slaveAxisChecker;  // 슬레이브 축 체크 콜백
+    SlaveToMasterCalculator m_slaveToMasterCalculator;  // 슬레이브 위치에서 마스터 위치 계산 콜백
 };
 
 #endif // ENGINECLIENT_H

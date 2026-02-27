@@ -158,26 +158,30 @@ EngineClient::EngineClient(QObject *parent)
                         ? m_motorStates[axisNum].currentPosition : 0.0;
                     m_simMoveStartPos[axisNum] = currentPos;
                     
-                    // AxisConfig에서 초기 위치(목표) 가져오기
+                    // AxisConfig에서 초기 위치(목표) 가져오기 (끝단 기준)
                     double targetPos = 0.0;
+                    double gearRatio = 1.0;
                     if (m_axisConfigModel) {
                         for (int j = 0; j < m_axisConfigModel->count(); ++j) {
                             const auto &axis = m_axisConfigModel->getAxis(j);
                             if (axis.axisNumber == axisNum) {
                                 targetPos = axis.initialPosition;
+                                gearRatio = axis.gearRatio;
                                 break;
                             }
                         }
                     }
                     m_simMoveTargetPos[axisNum] = targetPos;
                     
-                    // 거리에 관계없이 5초에 도달하도록 속도 계산
+                    // 거리에 관계없이 5초에 도달하도록 속도 계산 (끝단 기준)
                     double distance = qAbs(targetPos - currentPos);
                     double velocity = (distance > 0.0001) 
                         ? (distance / INIT_MOVE_DURATION_SEC) : 1.0;
                     
-                    // 실제 모터에 moveAbsolute 속도 명령 전송
-                    sendMessage(Protocol::createMoveAbsolute(axisNum, targetPos, velocity));
+                    // 실제 모터에 moveAbsolute 명령 전송 (끝단 각도 → 모터 각도 변환)
+                    double motorTargetPos = targetPos * gearRatio;
+                    double motorVelocity = velocity * gearRatio;
+                    sendMessage(Protocol::createMoveAbsolute(axisNum, motorTargetPos, motorVelocity));
                     
                     // 모터 상태: 이동 시작
                     if (m_motorStates.contains(axisNum)) {
@@ -373,19 +377,39 @@ void EngineClient::disableMotor(int axisNumber)
 
 void EngineClient::moveAbsolute(int axisNumber, double position, double velocity)
 {
-    sendMessage(Protocol::createMoveAbsolute(axisNumber, position, velocity));
+    // 슬레이브 축인지 확인 (슬레이브는 마스터에 종속되어 있어 독립적으로 움직일 수 없음)
+    if (m_slaveAxisChecker && m_slaveAxisChecker(axisNumber)) {
+        // 슬레이브 축은 직접 이동할 수 없음 - 명령 차단
+        qWarning() << QString("슬레이브 축 %1번은 마스터 축에 종속되어 있어 독립적으로 움직일 수 없습니다.").arg(axisNumber);
+        return;
+    }
+    
+    // 내부 메서드 호출 (슬레이브 체크 없이 이동)
+    moveAbsoluteInternal(axisNumber, position, velocity);
+}
+
+void EngineClient::moveAbsoluteInternal(int axisNumber, double position, double velocity)
+{
+    // position은 끝단(출력축) 기준 각도이므로, 모터 각도로 변환
+    double gearRatio = m_axisConfigModel ? m_axisConfigModel->getGearRatio(axisNumber) : 1.0;
+    double motorPosition = position * gearRatio;
+    // 속도도 감속비에 따라 변환 (끝단 속도 → 모터 속도)
+    double motorVelocity = velocity * gearRatio;
+    
+    sendMessage(Protocol::createMoveAbsolute(axisNumber, motorPosition, motorVelocity));
 
     // ============================================
     // UI 개발 모드: 모터 위치를 즉시 업데이트 (시뮬레이션)
     // 실제 장치 연결 시 이 블록을 삭제하세요
     // (실제 모터는 엔진이 응답으로 위치를 보내줍니다)
+    // 시뮬레이션에서는 끝단 기준 각도를 저장 (UI 표시용)
     // ============================================
     if (m_motorStates.contains(axisNumber)) {
-        // 모터 각도는 소수점 둘째 자리까지만 사용
+        // 끝단 기준 각도 저장 (UI 표시용)
         double roundedPosition = qRound(position * 100.0) / 100.0;
         m_motorStates[axisNumber].currentPosition = roundedPosition;
         m_motorStates[axisNumber].targetPosition = roundedPosition;
-        m_motorStates[axisNumber].currentVelocity = velocity;
+        m_motorStates[axisNumber].currentVelocity = velocity; // 끝단 기준 속도
         m_motorStates[axisNumber].isMoving = false;
         emit motorStateUpdated(axisNumber, m_motorStates[axisNumber]);
     }
@@ -393,7 +417,13 @@ void EngineClient::moveAbsolute(int axisNumber, double position, double velocity
 
 void EngineClient::moveRelative(int axisNumber, double distance, double velocity)
 {
-    sendMessage(Protocol::createMoveRelative(axisNumber, distance, velocity));
+    // distance는 끝단(출력축) 기준이므로 모터 기준으로 변환
+    double gearRatio = m_axisConfigModel ? m_axisConfigModel->getGearRatio(axisNumber) : 1.0;
+    double motorDistance = distance * gearRatio;
+    // 속도도 감속비에 따라 변환
+    double motorVelocity = velocity * gearRatio;
+    
+    sendMessage(Protocol::createMoveRelative(axisNumber, motorDistance, motorVelocity));
 }
 
 void EngineClient::stop(int axisNumber)
@@ -527,12 +557,18 @@ void EngineClient::setRange(int axisNumber, double limitMin, double limitMax)
 
 void EngineClient::jogCW(int axisNumber, double velocity)
 {
-    sendMessage(Protocol::createJogCW(axisNumber, velocity));
+    // velocity는 끝단(출력축) 기준 속도이므로, 모터 속도로 변환
+    double gearRatio = m_axisConfigModel ? m_axisConfigModel->getGearRatio(axisNumber) : 1.0;
+    double motorVelocity = velocity * gearRatio;
+    sendMessage(Protocol::createJogCW(axisNumber, motorVelocity));
 }
 
 void EngineClient::jogCCW(int axisNumber, double velocity)
 {
-    sendMessage(Protocol::createJogCCW(axisNumber, velocity));
+    // velocity는 끝단(출력축) 기준 속도이므로, 모터 속도로 변환
+    double gearRatio = m_axisConfigModel ? m_axisConfigModel->getGearRatio(axisNumber) : 1.0;
+    double motorVelocity = velocity * gearRatio;
+    sendMessage(Protocol::createJogCCW(axisNumber, motorVelocity));
 }
 
 void EngineClient::jogStop(int axisNumber)
@@ -582,6 +618,16 @@ void EngineClient::setAxisConfig(const QJsonObject &config)
 void EngineClient::setOperationSettings(const QJsonObject &settings)
 {
     sendMessage(Protocol::createSetOperationSettings(settings));
+}
+
+void EngineClient::setSlaveAxisChecker(SlaveAxisChecker checker)
+{
+    m_slaveAxisChecker = checker;
+}
+
+void EngineClient::setSlaveToMasterCalculator(SlaveToMasterCalculator calculator)
+{
+    m_slaveToMasterCalculator = calculator;
 }
 
 void EngineClient::setAxisConfigModel(AxisConfigModel *model)
@@ -673,6 +719,15 @@ void EngineClient::processMessage(const ProtocolMessage &msg)
     switch (msg.type) {
     case MessageType::EVT_MOTOR_STATE: {
         MotorState state = MotorState::fromJson(msg.payload);
+        // 엔진에서 받은 각도는 모터 각도이므로, 끝단(출력축) 각도로 변환
+        double gearRatio = m_axisConfigModel ? m_axisConfigModel->getGearRatio(state.axisNumber) : 1.0;
+        if (gearRatio > 0.0) {
+            state.currentPosition = state.currentPosition / gearRatio;
+            state.targetPosition = state.targetPosition / gearRatio;
+            // 속도도 끝단 기준으로 변환
+            state.currentVelocity = state.currentVelocity / gearRatio;
+            state.targetVelocity = state.targetVelocity / gearRatio;
+        }
         m_motorStates[state.axisNumber] = state;
         emit motorStateUpdated(state.axisNumber, state);
         break;
