@@ -20,11 +20,15 @@
 struct AxisInitState {
     int axisNumber = -1;
     QString axisName;
+    int initOrder = 0;          // 초기화 순서
+    bool sensorEnabled = false; // 센서 사용 여부 (개요 표시용)
     int currentStep = 0;
     int totalSteps = 7;  // 7단계 프로세스
     double progress = 0.0;
     bool completed = false;
     bool failed = false;
+    bool skipped = false;       // 에러 건너뛰기로 건너뛴 축
+    int retryCount = 0;         // 재시도 횟수
     QString failReason;
     QString currentStepName;  // 현재 단계 이름
 };
@@ -48,8 +52,7 @@ signals:
 private slots:
     void onInitAll();
     void onInitSelected();
-    void onHomeReturn();
-    void onLimitSearch();
+    void onForceInit();
     void onMoveUp();
     void onMoveDown();
 
@@ -57,6 +60,7 @@ private:
     void setupUi();
     void refreshAxisList();
     void updateProgressDisplay();
+    void updateOverviewDisplay();
 
     EngineClient *m_engine;
     AxisConfigModel *m_model = nullptr;
@@ -65,6 +69,9 @@ private:
     QListWidget *m_sequenceList;
     QPushButton *m_moveUpBtn;
     QPushButton *m_moveDownBtn;
+
+    // 초기화 단계 개요 테이블
+    QTableWidget *m_overviewTable;
 
     // 초기화 상태 표시
     QTableWidget *m_statusTable;
@@ -77,8 +84,7 @@ private:
     // 명령 버튼
     QPushButton *m_initAllBtn;
     QPushButton *m_initSelectedBtn;
-    QPushButton *m_homeReturnBtn;
-    QPushButton *m_limitSearchBtn;
+    QPushButton *m_forceInitBtn;
 
     // 초기화 옵션 UI
     QGroupBox *m_optionsGroup;

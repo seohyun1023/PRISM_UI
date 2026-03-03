@@ -46,6 +46,14 @@ set(COMMON_UI_SOURCES
     ui/common/LogErrorPanel.cpp
     ui/common/AxisStatusPanel.h
     ui/common/AxisStatusPanel.cpp
+    ui/common/ThemeManager.h
+    ui/common/ThemeManager.cpp
+    ui/widgets/XTouchExtenderWidget.h
+    ui/widgets/XTouchExtenderWidget.cpp
+    ui/widgets/MotionPreviewWidget.h
+    ui/widgets/MotionPreviewWidget.cpp
+    ui/widgets/AxisLinkWidget.h
+    ui/widgets/AxisLinkWidget.cpp
 )
 
 # Page UI elements

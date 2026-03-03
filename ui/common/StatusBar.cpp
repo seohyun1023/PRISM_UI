@@ -8,55 +8,56 @@ StatusBarWidget::StatusBarWidget(QWidget *parent)
 
 void StatusBarWidget::setupUi()
 {
+    setStyleSheet(
+        "StatusBarWidget { background-color: transparent; }"
+        "StatusBarWidget QLabel { color: #ffffff; }"
+    );
+
     auto *layout = new QHBoxLayout(this);
-    layout->setContentsMargins(8, 4, 8, 4);
-    layout->setSpacing(16);
+    layout->setContentsMargins(12, 6, 12, 6);
+    layout->setSpacing(12);
 
     // 연결 상태
     m_connectionIndicator = new QLabel(this);
-    m_connectionIndicator->setFixedSize(12, 12);
-    m_connectionIndicator->setStyleSheet("background-color: #888; border-radius: 6px;");
-
+    m_connectionIndicator->setFixedSize(8, 8);
+    m_connectionIndicator->setStyleSheet("background-color: #888; border-radius: 4px;");
     m_connectionLabel = new QLabel("엔진: 미연결", this);
-    m_connectionLabel->setStyleSheet("font-weight: bold; color: #ccc;");
-
+    m_connectionLabel->setStyleSheet("font-size: 10px; color: #ccc;");
     layout->addWidget(m_connectionIndicator);
     layout->addWidget(m_connectionLabel);
 
     // 구분선
     auto *sep1 = new QLabel("|", this);
-    sep1->setStyleSheet("color: #555;");
+    sep1->setStyleSheet("color: #555; font-size: 10px;");
     layout->addWidget(sep1);
 
     // 시스템 상태
     m_systemStateLabel = new QLabel("상태: Idle", this);
-    m_systemStateLabel->setStyleSheet("font-weight: bold; color: #aaa;");
+    m_systemStateLabel->setStyleSheet("font-size: 10px; color: #aaa;");
     layout->addWidget(m_systemStateLabel);
 
     // 구분선
     auto *sep2 = new QLabel("|", this);
-    sep2->setStyleSheet("color: #555;");
+    sep2->setStyleSheet("color: #555; font-size: 10px;");
     layout->addWidget(sep2);
 
     // E-Stop 상태
     m_estopLabel = new QLabel("E-STOP: OFF", this);
-    m_estopLabel->setStyleSheet("font-weight: bold; color: #888;");
+    m_estopLabel->setStyleSheet("font-size: 10px; color: #888;");
     layout->addWidget(m_estopLabel);
 
     // 구분선
     auto *sep3 = new QLabel("|", this);
-    sep3->setStyleSheet("color: #555;");
+    sep3->setStyleSheet("color: #555; font-size: 10px;");
     layout->addWidget(sep3);
 
     // 최근 에러
     m_errorSummaryLabel = new QLabel("에러 없음", this);
-    m_errorSummaryLabel->setStyleSheet("color: #888;");
+    m_errorSummaryLabel->setStyleSheet("font-size: 10px; color: #888;");
     layout->addWidget(m_errorSummaryLabel);
 
     layout->addStretch();
-
-    setStyleSheet("background-color: #2b2b2b; border-bottom: 1px solid #444;");
-    setFixedHeight(32);
+    setFixedHeight(28);
 }
 
 void StatusBarWidget::setConnectionState(ConnectionState state)
@@ -64,24 +65,24 @@ void StatusBarWidget::setConnectionState(ConnectionState state)
     m_connectionState = state;
     switch (state) {
     case ConnectionState::Connected:
-        m_connectionIndicator->setStyleSheet("background-color: #4CAF50; border-radius: 6px;");
+        m_connectionIndicator->setStyleSheet("background-color: #4CAF50; border-radius: 4px;");
         m_connectionLabel->setText("엔진: 연결됨");
-        m_connectionLabel->setStyleSheet("font-weight: bold; color: #4CAF50;");
+        m_connectionLabel->setStyleSheet("font-size: 10px; color: #4CAF50;");
         break;
     case ConnectionState::Connecting:
-        m_connectionIndicator->setStyleSheet("background-color: #FFC107; border-radius: 6px;");
+        m_connectionIndicator->setStyleSheet("background-color: #FFC107; border-radius: 4px;");
         m_connectionLabel->setText("엔진: 연결 중...");
-        m_connectionLabel->setStyleSheet("font-weight: bold; color: #FFC107;");
+        m_connectionLabel->setStyleSheet("font-size: 10px; color: #FFC107;");
         break;
     case ConnectionState::Error:
-        m_connectionIndicator->setStyleSheet("background-color: #F44336; border-radius: 6px;");
+        m_connectionIndicator->setStyleSheet("background-color: #F44336; border-radius: 4px;");
         m_connectionLabel->setText("엔진: 연결 오류");
-        m_connectionLabel->setStyleSheet("font-weight: bold; color: #F44336;");
+        m_connectionLabel->setStyleSheet("font-size: 10px; color: #F44336;");
         break;
     default:
-        m_connectionIndicator->setStyleSheet("background-color: #888; border-radius: 6px;");
+        m_connectionIndicator->setStyleSheet("background-color: #888; border-radius: 4px;");
         m_connectionLabel->setText("엔진: 미연결");
-        m_connectionLabel->setStyleSheet("font-weight: bold; color: #ccc;");
+        m_connectionLabel->setStyleSheet("font-size: 10px; color: #ccc;");
         break;
     }
 }
@@ -101,7 +102,7 @@ void StatusBarWidget::setSystemState(SystemState state)
     case SystemState::EStop:        text = "E-STOP";       color = "#F44336"; break;
     }
     m_systemStateLabel->setText(QString("상태: %1").arg(text));
-    m_systemStateLabel->setStyleSheet(QString("font-weight: bold; color: %1;").arg(color));
+    m_systemStateLabel->setStyleSheet(QString("font-size: 10px; color: %1;").arg(color));
 }
 
 void StatusBarWidget::setEStopActive(bool active)
@@ -109,10 +110,10 @@ void StatusBarWidget::setEStopActive(bool active)
     m_estopActive = active;
     if (active) {
         m_estopLabel->setText("E-STOP: ON");
-        m_estopLabel->setStyleSheet("font-weight: bold; color: #F44336; background-color: #4a1010; padding: 2px 6px; border-radius: 3px;");
+        m_estopLabel->setStyleSheet("font-size: 10px; color: #F44336;");
     } else {
         m_estopLabel->setText("E-STOP: OFF");
-        m_estopLabel->setStyleSheet("font-weight: bold; color: #888;");
+        m_estopLabel->setStyleSheet("font-size: 10px; color: #888;");
     }
 }
 
@@ -120,9 +121,9 @@ void StatusBarWidget::setLatestError(const QString &errorSummary)
 {
     if (errorSummary.isEmpty()) {
         m_errorSummaryLabel->setText("에러 없음");
-        m_errorSummaryLabel->setStyleSheet("color: #888;");
+        m_errorSummaryLabel->setStyleSheet("font-size: 10px; color: #888;");
     } else {
         m_errorSummaryLabel->setText(errorSummary);
-        m_errorSummaryLabel->setStyleSheet("color: #FF9800;");
+        m_errorSummaryLabel->setStyleSheet("font-size: 10px; color: #FF9800;");
     }
 }

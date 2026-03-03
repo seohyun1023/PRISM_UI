@@ -9,10 +9,12 @@ QJsonObject AxisConfig::toJson() const
     obj["motorType"] = motorTypeToString(motorType);
     obj["gearRatio"] = gearRatio;
     obj["sensorEnabled"] = sensorEnabled;
+    obj["sensorDirection"] = sensorDirectionToString(sensorDirection);
     obj["controlMode"] = MotorState::controlModeToString(controlMode);
     obj["stopErrorLevel"] = stopErrorLevelToString(stopErrorLevel);
     obj["initOrder"] = initOrder;
     obj["allowedTorquePercent"] = allowedTorquePercent;
+    obj["maxTorque"] = maxTorque;
     obj["brakeDelayMs"] = brakeDelayMs;
     obj["limitMin"] = limitMin;
     obj["limitMax"] = limitMax;
@@ -29,6 +31,11 @@ AxisConfig AxisConfig::fromJson(const QJsonObject &json)
     cfg.motorType = motorTypeFromString(json["motorType"].toString());
     cfg.gearRatio = json["gearRatio"].toDouble(1.0);
     cfg.sensorEnabled = json["sensorEnabled"].toBool(false);
+    if (json.contains("sensorDirection")) {
+        cfg.sensorDirection = sensorDirectionFromString(json["sensorDirection"].toString());
+    } else {
+        cfg.sensorDirection = SensorDirection::CW;  // 기본값
+    }
     cfg.controlMode = MotorState::controlModeFromString(json["controlMode"].toString());
     // 호환성: 정수형이면 변환, 문자열이면 파싱
     if (json["stopErrorLevel"].isString()) {
@@ -46,6 +53,7 @@ AxisConfig AxisConfig::fromJson(const QJsonObject &json)
     }
     cfg.initOrder = json["initOrder"].toInt(0);
     cfg.allowedTorquePercent = json["allowedTorquePercent"].toDouble(100.0);
+    cfg.maxTorque = json["maxTorque"].toDouble(5.0);  // 기본값 5.0 Nm
     cfg.brakeDelayMs = json["brakeDelayMs"].toDouble(0.0);
     cfg.limitMin = json["limitMin"].toDouble(-90.0);
     cfg.limitMax = json["limitMax"].toDouble(90.0);
@@ -112,6 +120,22 @@ QString AxisConfig::stopErrorLevelDescription(StopErrorLevel level)
     }
 }
 
+QString AxisConfig::sensorDirectionToString(SensorDirection dir)
+{
+    switch (dir) {
+    case SensorDirection::CW:  return "CW";
+    case SensorDirection::CCW: return "CCW";
+    default:                   return "CW";
+    }
+}
+
+SensorDirection AxisConfig::sensorDirectionFromString(const QString &str)
+{
+    if (str == "CW" || str == "cw" || str == "시계방향") return SensorDirection::CW;
+    if (str == "CCW" || str == "ccw" || str == "반시계방향") return SensorDirection::CCW;
+    return SensorDirection::CW;  // 기본값
+}
+
 // AxisConfigModel
 void AxisConfigModel::addAxis(const AxisConfig &config)
 {
@@ -148,6 +172,22 @@ const QVector<AxisConfig>& AxisConfigModel::allAxes() const
 void AxisConfigModel::clear()
 {
     m_axes.clear();
+}
+
+const AxisConfig* AxisConfigModel::findAxisByNumber(int axisNumber) const
+{
+    for (const auto &axis : m_axes) {
+        if (axis.axisNumber == axisNumber) {
+            return &axis;
+        }
+    }
+    return nullptr;
+}
+
+double AxisConfigModel::getGearRatio(int axisNumber) const
+{
+    const AxisConfig* axis = findAxisByNumber(axisNumber);
+    return axis ? axis->gearRatio : 1.0;
 }
 
 QJsonObject AxisConfigModel::toJson() const

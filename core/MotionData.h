@@ -23,6 +23,7 @@ struct MidiSample {
     double timestamp = 0.0;     // 타임스탬프 (초)
     double analogValue = 0.0;   // 아날로그 값
     int channel = 0;            // MIDI 채널
+    int layer = 0;              // 레이어 번호 (새 레이어 녹화 시 구분용)
 
     QJsonObject toJson() const;
     static MidiSample fromJson(const QJsonObject &json);
@@ -34,6 +35,13 @@ enum class RecordingMode {
     P2P
 };
 
+// MIDI 녹화 방식
+enum class MidiRecordMethod {
+    NewLayer = 0,   // 새 레이어: 기존 데이터 유지, 새 레이어로 녹화
+    Overwrite,      // 덮어쓰기: 기존 데이터 삭제 후 녹화
+    Merge           // 병합: 기존 데이터와 합쳐서 녹화
+};
+
 // 녹화 세션
 struct RecordingSession {
     QString sessionId;              // 세션 ID
@@ -41,9 +49,13 @@ struct RecordingSession {
     RecordingMode mode = RecordingMode::P2P; // 녹화 모드
     QDateTime createdAt;            // 생성 시각
     double duration = 0.0;          // 총 시간 (초)
+    int nextMidiLayer = 0;          // 다음 MIDI 레이어 번호
 
-    // 축별 P2P 데이터: key = axisNumber
+    // 축별 P2P 데이터: key = axisNumber (샘플링된 데이터 - 실행용)
     QMap<int, QVector<EditingPoint>> p2pData;
+    
+    // 축별 원본 P2P 포인트: key = axisNumber (사용자가 입력한 원본 포인트만 - 표시/편집용)
+    QMap<int, QVector<EditingPoint>> originalP2PData;
 
     // 축별 MIDI 데이터: key = axisNumber
     QMap<int, QVector<MidiSample>> midiData;
@@ -81,6 +93,7 @@ struct MotionData {
 class SessionManager {
 public:
     QString createSession(const QString &name, RecordingMode mode);
+    QString duplicateSession(const QString &sessionId, const QString &newName = QString());  // 세션 복제
     void removeSession(const QString &sessionId);
     RecordingSession* getSession(const QString &sessionId);
     const QVector<RecordingSession>& allSessions() const;
@@ -89,6 +102,10 @@ public:
     void removeMotion(const QString &motionId);
     MotionData* getMotion(const QString &motionId);
     const QVector<MotionData>& allMotions() const;
+
+    // 저장/불러오기
+    QJsonObject toJson() const;
+    void fromJson(const QJsonObject &json);
 
 private:
     QVector<RecordingSession> m_sessions;

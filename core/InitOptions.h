@@ -19,7 +19,8 @@ enum class InitStep {
     SensorCheck = 4,            // 센서 확인
     Homing = 5,                 // 원점이동
     MoveToInitial = 6,          // 초기위치 이동
-    Ready = 7                   // READY상태
+    ForceInit = 7,              // 강제 초기화 (현재 위치에서)
+    Ready = 8                   // READY상태
 };
 
 // 초기화 옵션 구조체

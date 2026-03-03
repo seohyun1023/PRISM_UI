@@ -5,6 +5,22 @@
 #include <QStackedWidget>
 #include <QListWidget>
 #include <QSplitter>
+#include <QMenuBar>
+#include <QMenu>
+#include <QAction>
+#include <QString>
+#include <QMessageBox>
+#include <QFile>
+#include <QFileInfo>
+#include <QFileDialog>
+#include <QDialog>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QTimer>
 
 #include "engine/EngineClient.h"
 #include "core/AxisConfig.h"
@@ -15,6 +31,7 @@
 #include "ui/common/SafetyControl.h"
 #include "ui/common/LogErrorPanel.h"
 #include "ui/common/AxisStatusPanel.h"
+#include "ui/common/ThemeManager.h"
 #include "ui/pages/AxisConfigPage.h"
 #include "ui/pages/RangeLimitPage.h"
 #include "ui/pages/InitializationPage.h"
@@ -47,11 +64,36 @@ private slots:
     void onConfigurationChanged();
     void onRangeConfigured(int axisNumber);
     void onInitializationComplete();
+    
+    // Menu actions
+    void onJog();
+    void onJogCW();
+    void onJogCCW();
+    void onJogStop();
+    void onLogView();
+    void onLogClear();
+    void onLogExport();
+    void onLogSettings();
+    void onSettingsGeneral();
+    void onSettingsAxis();
+    void onSettingsNetwork();
+    void onSettingsAppearance();
+    
+    // File menu actions
+    void onFileOpen();
+    void onFileSave();
+    void onFileSaveAs();
 
 private:
     void setupUi();
     void setupConnections();
     void updateNavigation();
+    void setupMenuBar();
+    void saveProject(const QString &filePath);
+    void loadProject(const QString &filePath);
+    void autoLoadProject();
+    void applyTheme(ThemeMode mode);
+    void applyThemeToAllWidgets();
 
     // 엔진 & 데이터
     EngineClient *m_engine;
@@ -76,6 +118,24 @@ private:
     RecordingHubPage *m_recordingPage;
     MotionBuilderPage *m_motionBuilderPage;
     OperationSettingsPage *m_operationPage;
+    
+    // Menu bar
+    QMenuBar *m_menuBar;
+    QMenu *m_fileMenu;
+    QMenu *m_jogMenu;
+    QMenu *m_logMenu;
+    QMenu *m_settingsMenu;
+    
+    // File management
+    QString m_currentProjectPath;
+    
+    // Jog dialog
+    QDialog *m_jogDialog;
+    QComboBox *m_jogAxisCombo;
+    QDoubleSpinBox *m_jogSpeedSpinBox;
+    QPushButton *m_jogCWBtn;
+    QPushButton *m_jogCCWBtn;
+    int m_currentJogAxis;
 };
 
 #endif // MAINWINDOW_H

@@ -1,6 +1,7 @@
 #include "MotionData.h"
 #include <QUuid>
 #include <algorithm>
+#include <QJsonArray>
 
 // EditingPoint
 QJsonObject EditingPoint::toJson() const
@@ -28,6 +29,7 @@ QJsonObject MidiSample::toJson() const
     obj["timestamp"] = timestamp;
     obj["analogValue"] = analogValue;
     obj["channel"] = channel;
+    obj["layer"] = layer;
     return obj;
 }
 
@@ -37,6 +39,7 @@ MidiSample MidiSample::fromJson(const QJsonObject &json)
     s.timestamp = json["timestamp"].toDouble(0.0);
     s.analogValue = json["analogValue"].toDouble(0.0);
     s.channel = json["channel"].toInt(0);
+    s.layer = json["layer"].toInt(0);
     return s;
 }
 
@@ -49,8 +52,9 @@ QJsonObject RecordingSession::toJson() const
     obj["mode"] = (mode == RecordingMode::MIDI) ? "MIDI" : "P2P";
     obj["createdAt"] = createdAt.toString(Qt::ISODate);
     obj["duration"] = duration;
+    obj["nextMidiLayer"] = nextMidiLayer;
 
-    // P2P data
+    // P2P data (샘플링된 데이터)
     QJsonObject p2pObj;
     for (auto it = p2pData.constBegin(); it != p2pData.constEnd(); ++it) {
         QJsonArray arr;
@@ -59,6 +63,16 @@ QJsonObject RecordingSession::toJson() const
         p2pObj[QString::number(it.key())] = arr;
     }
     obj["p2pData"] = p2pObj;
+    
+    // Original P2P data (원본 포인트)
+    QJsonObject originalP2pObj;
+    for (auto it = originalP2PData.constBegin(); it != originalP2PData.constEnd(); ++it) {
+        QJsonArray arr;
+        for (const auto &pt : it.value())
+            arr.append(pt.toJson());
+        originalP2pObj[QString::number(it.key())] = arr;
+    }
+    obj["originalP2PData"] = originalP2pObj;
 
     // MIDI data
     QJsonObject midiObj;
@@ -88,6 +102,7 @@ RecordingSession RecordingSession::fromJson(const QJsonObject &json)
     session.mode = (json["mode"].toString() == "MIDI") ? RecordingMode::MIDI : RecordingMode::P2P;
     session.createdAt = QDateTime::fromString(json["createdAt"].toString(), Qt::ISODate);
     session.duration = json["duration"].toDouble(0.0);
+    session.nextMidiLayer = json["nextMidiLayer"].toInt(0);
 
     QJsonObject p2pObj = json["p2pData"].toObject();
     for (auto it = p2pObj.constBegin(); it != p2pObj.constEnd(); ++it) {
@@ -97,6 +112,17 @@ RecordingSession RecordingSession::fromJson(const QJsonObject &json)
         for (const auto &v : arr)
             points.append(EditingPoint::fromJson(v.toObject()));
         session.p2pData[axisNum] = points;
+    }
+    
+    // Original P2P data (하위 호환성을 위해 없으면 빈 맵)
+    QJsonObject originalP2pObj = json["originalP2PData"].toObject();
+    for (auto it = originalP2pObj.constBegin(); it != originalP2pObj.constEnd(); ++it) {
+        int axisNum = it.key().toInt();
+        QJsonArray arr = it.value().toArray();
+        QVector<EditingPoint> points;
+        for (const auto &v : arr)
+            points.append(EditingPoint::fromJson(v.toObject()));
+        session.originalP2PData[axisNum] = points;
     }
 
     QJsonObject midiObj = json["midiData"].toObject();
@@ -216,6 +242,30 @@ QString SessionManager::createSession(const QString &name, RecordingMode mode)
     return session.sessionId;
 }
 
+QString SessionManager::duplicateSession(const QString &sessionId, const QString &newName)
+{
+    // 원본 세션 찾기
+    const RecordingSession *source = nullptr;
+    for (const auto &s : m_sessions) {
+        if (s.sessionId == sessionId) {
+            source = &s;
+            break;
+        }
+    }
+    if (!source) return QString();
+
+    // 깊은 복사 (새 ID, 새 이름, 새 시각)
+    RecordingSession copy = *source;  // 구조체 전체 복사 (QMap, QVector 모두 deep copy)
+    copy.sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    copy.sessionName = newName.isEmpty()
+        ? QString("%1 (복사)").arg(source->sessionName)
+        : newName;
+    copy.createdAt = QDateTime::currentDateTime();
+
+    m_sessions.append(copy);
+    return copy.sessionId;
+}
+
 void SessionManager::removeSession(const QString &sessionId)
 {
     for (int i = 0; i < m_sessions.size(); ++i) {
@@ -267,4 +317,44 @@ MotionData* SessionManager::getMotion(const QString &motionId)
 const QVector<MotionData>& SessionManager::allMotions() const
 {
     return m_motions;
+}
+
+// SessionManager 저장/불러오기
+QJsonObject SessionManager::toJson() const
+{
+    QJsonObject obj;
+    
+    // 세션 배열
+    QJsonArray sessionsArray;
+    for (const auto &session : m_sessions) {
+        sessionsArray.append(session.toJson());
+    }
+    obj["sessions"] = sessionsArray;
+    
+    // 모션 배열
+    QJsonArray motionsArray;
+    for (const auto &motion : m_motions) {
+        motionsArray.append(motion.toJson());
+    }
+    obj["motions"] = motionsArray;
+    
+    return obj;
+}
+
+void SessionManager::fromJson(const QJsonObject &json)
+{
+    m_sessions.clear();
+    m_motions.clear();
+    
+    // 세션 불러오기
+    QJsonArray sessionsArray = json["sessions"].toArray();
+    for (const auto &value : sessionsArray) {
+        m_sessions.append(RecordingSession::fromJson(value.toObject()));
+    }
+    
+    // 모션 불러오기
+    QJsonArray motionsArray = json["motions"].toArray();
+    for (const auto &value : motionsArray) {
+        m_motions.append(MotionData::fromJson(value.toObject()));
+    }
 }

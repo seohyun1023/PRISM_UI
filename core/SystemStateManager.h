@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QSet>
+#include <QJsonObject>
 #include "../engine/EngineClient.h"
 #include "AxisConfig.h"
 
@@ -52,6 +53,10 @@ public:
     // 개발 모드 (모든 페이지 접근 허용)
     void setDevelopmentMode(bool enabled);
     bool isDevelopmentMode() const;
+
+    // 저장/불러오기
+    QJsonObject toJson() const;
+    void fromJson(const QJsonObject &json);
 
 signals:
     void pageAccessChanged();
