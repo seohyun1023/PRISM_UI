@@ -4,6 +4,12 @@
 #include <QLinearGradient>
 #include <QRadialGradient>
 #include <QtMath>
+#include <QDialog>
+#include <QSlider>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
 
 // 실제 X-Touch Extender 스크리블 스트립 기본 색상 (채널별)
 const QColor XTouchExtenderWidget::s_defaultScribbleColors[NUM_CHANNELS] = {
@@ -97,6 +103,13 @@ void XTouchExtenderWidget::setScribbleColor(int channel, const QColor &color)
 {
     if (channel < 0 || channel >= NUM_CHANNELS) return;
     m_channels[channel].scribbleColor = color;
+    update();
+}
+
+void XTouchExtenderWidget::setSmoothness(int channel, int value)
+{
+    if (channel < 0 || channel >= NUM_CHANNELS) return;
+    m_channels[channel].smoothness = qBound(0, value, 13);
     update();
 }
 
@@ -268,7 +281,10 @@ void XTouchExtenderWidget::drawChannelStrip(QPainter &painter, int index, const 
     // ────── 1) 로터리 인코더 + LED 링 ──────
     int knobRadius = qMin(w / 2 - 7, qMin(knobAreaH / 2 - 2, 18));
     int knobCY = currentY + knobAreaH / 2;
-    drawRotaryEncoder(painter, cx, knobCY, knobRadius, ch.knobValue, true);
+    // LED 링 클릭 감지를 위한 영역 저장
+    m_knobRects[index] = QRect(cx - knobRadius - 6, knobCY - knobRadius - 6,
+                                (knobRadius + 6) * 2, (knobRadius + 6) * 2);
+    drawRotaryEncoder(painter, cx, knobCY, knobRadius, ch.smoothness, true);
     currentY += knobAreaH + 2;
 
     // ────── 2) 스크리블 스트립 (컬러 LCD) ──────
@@ -347,10 +363,13 @@ void XTouchExtenderWidget::drawChannelStrip(QPainter &painter, int index, const 
 }
 
 // ═════════════════════════════════════════════════════
-//  로터리 인코더 + LED 링
+//  로터리 인코더 + LED 링  (value: 0~13 DAMPING LEVEL)
 // ═════════════════════════════════════════════════════
 void XTouchExtenderWidget::drawRotaryEncoder(QPainter &painter, int cx, int cy, int radius, int value, bool ledRing)
 {
+    // value는 이제 0~13 (DAMPING LEVEL)
+    int activeLedCount = qBound(0, value, 13);
+
     // ─── LED 링 (외부 원형 LED) ───
     if (ledRing) {
         int ledRadius = radius + 5;
@@ -359,8 +378,6 @@ void XTouchExtenderWidget::drawRotaryEncoder(QPainter &painter, int cx, int cy, 
         double endAngle = -45.0;
         double arcSpan = startAngle - endAngle;
 
-        int activeLeds = static_cast<int>((value / 127.0) * numLeds);
-
         for (int i = 0; i < numLeds; ++i) {
             double angle = startAngle - (arcSpan * i / (numLeds - 1));
             double rad = qDegreesToRadians(angle);
@@ -368,14 +385,15 @@ void XTouchExtenderWidget::drawRotaryEncoder(QPainter &painter, int cx, int cy, 
             int ly = cy - static_cast<int>(ledRadius * qSin(rad));
 
             QColor ledColor;
-            if (i <= activeLeds) {
-                // 실제 장치의 주황색 LED
+            if (i < activeLedCount) {
+                // 활성 LED: 실제 장치의 주황/노란 LED
                 ledColor = QColor(255, 160, 0, 255);
                 // 글로우 효과
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(QColor(255, 160, 0, 50));
                 painter.drawEllipse(QPoint(lx, ly), 4, 4);
             } else {
+                // 비활성 LED: 어두운 색
                 ledColor = QColor(35, 30, 25);
             }
 
@@ -409,8 +427,8 @@ void XTouchExtenderWidget::drawRotaryEncoder(QPainter &painter, int cx, int cy, 
         painter.drawEllipse(QPoint(cx, cy), r, r);
     }
 
-    // ─── 노브 위치 인디케이터 ───
-    double angle = 225.0 - (270.0 * value / 127.0);
+    // ─── 노브 위치 인디케이터 (0~13 범위 매핑) ───
+    double angle = (activeLedCount == 0) ? 225.0 : 225.0 - (270.0 * activeLedCount / 13.0);
     double rad = qDegreesToRadians(angle);
     int indicR = radius - 3;
     int ix = cx + static_cast<int>(indicR * qCos(rad));
@@ -728,6 +746,13 @@ void XTouchExtenderWidget::mousePressEvent(QMouseEvent *event)
         m_selectedChannel = ch;
         emit channelClicked(ch);
 
+        // 로터리 인코더 (LED 링) 영역 클릭 감지 → 부드러움 팝업
+        if (m_knobRects[ch].contains(event->pos())) {
+            showSmoothnessPopup(ch);
+            update();
+            return;
+        }
+
         // LCD 스크리블 스트립 영역 클릭 감지
         if (m_scribbleRects[ch].contains(event->pos())) {
             emit scribbleClicked(ch);
@@ -834,4 +859,135 @@ int XTouchExtenderWidget::channelAtPos(const QPoint &pos) const
     int ch = px / (stripW + stripSpacing);
     if (ch >= 0 && ch < NUM_CHANNELS) return ch;
     return -1;
+}
+
+// ═════════════════════════════════════════════════════
+//  DAMPING LEVEL 팝업 다이얼로그
+// ═════════════════════════════════════════════════════
+void XTouchExtenderWidget::showSmoothnessPopup(int channel)
+{
+    if (channel < 0 || channel >= NUM_CHANNELS) return;
+
+    int oldValue = m_channels[channel].smoothness;
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(QString("DAMPING LEVEL - %1").arg(m_channels[channel].channelName));
+    dialog.setFixedSize(340, 200);
+    dialog.setStyleSheet(
+        "QDialog { background: #1a1a1e; border: 2px solid #444; }"
+        "QLabel { color: #ddd; }"
+        "QSlider::groove:horizontal {"
+        "  background: #2a2a30; height: 10px; border-radius: 5px;"
+        "  border: 1px solid #3a3a40;"
+        "}"
+        "QSlider::handle:horizontal {"
+        "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+        "    stop:0 #FFB840, stop:0.5 #FFA000, stop:1 #E08C00);"
+        "  width: 20px; height: 20px; margin: -6px 0;"
+        "  border-radius: 10px; border: 1px solid #CC8800;"
+        "}"
+        "QSlider::sub-page:horizontal {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
+        "    stop:0 #CC7000, stop:1 #FFA000);"
+        "  border-radius: 5px;"
+        "}"
+        "QPushButton {"
+        "  background: #2a2a30; color: #ddd; border: 1px solid #555;"
+        "  padding: 7px 22px; border-radius: 4px; font-weight: bold;"
+        "}"
+        "QPushButton:hover { background: #3a3a42; border: 1px solid #FFA000; }"
+        "QPushButton:pressed { background: #444; }"
+    );
+
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(20, 16, 20, 16);
+    layout->setSpacing(8);
+
+    // 타이틀
+    auto *titleLabel = new QLabel(
+        QString("🎛  DAMPING LEVEL"), &dialog);
+    titleLabel->setAlignment(Qt::AlignCenter);
+    titleLabel->setStyleSheet(
+        "font-weight: bold; font-size: 14px; color: #FFA000;"
+        "padding: 4px; background: transparent;");
+    layout->addWidget(titleLabel);
+
+    // 채널 이름
+    auto *chLabel = new QLabel(
+        QString("CH %1 : %2").arg(channel + 1).arg(m_channels[channel].channelName), &dialog);
+    chLabel->setAlignment(Qt::AlignCenter);
+    chLabel->setStyleSheet("font-size: 11px; color: #999; background: transparent;");
+    layout->addWidget(chLabel);
+
+    layout->addSpacing(6);
+
+    // 슬라이더 행: [0] ═══●═══ [13]
+    auto *sliderLayout = new QHBoxLayout();
+    sliderLayout->setSpacing(8);
+
+    auto *minLabel = new QLabel("0", &dialog);
+    minLabel->setStyleSheet("font-weight: bold; font-size: 13px; color: #888; background: transparent;");
+    minLabel->setFixedWidth(18);
+    minLabel->setAlignment(Qt::AlignCenter);
+
+    auto *slider = new QSlider(Qt::Horizontal, &dialog);
+    slider->setRange(0, 13);
+    slider->setValue(m_channels[channel].smoothness);
+    slider->setTickPosition(QSlider::TicksBelow);
+    slider->setTickInterval(1);
+    slider->setMinimumHeight(28);
+
+    auto *maxLabel = new QLabel("13", &dialog);
+    maxLabel->setStyleSheet("font-weight: bold; font-size: 13px; color: #888; background: transparent;");
+    maxLabel->setFixedWidth(22);
+    maxLabel->setAlignment(Qt::AlignCenter);
+
+    sliderLayout->addWidget(minLabel);
+    sliderLayout->addWidget(slider, 1);
+    sliderLayout->addWidget(maxLabel);
+    layout->addLayout(sliderLayout);
+
+    // 현재 값 표시 (큰 숫자)
+    auto *valueLabel = new QLabel(QString::number(m_channels[channel].smoothness), &dialog);
+    valueLabel->setAlignment(Qt::AlignCenter);
+    valueLabel->setStyleSheet(
+        "font-size: 28px; font-weight: bold; color: #FFA000;"
+        "background: transparent; padding: 2px;");
+    layout->addWidget(valueLabel);
+
+    // 슬라이더 값 변경 시 실시간 미리보기
+    connect(slider, &QSlider::valueChanged, this, [this, channel, valueLabel](int val) {
+        valueLabel->setText(QString::number(val));
+        m_channels[channel].smoothness = val;
+        this->update();  // LED 링 실시간 미리보기
+    });
+
+    layout->addSpacing(4);
+
+    // 확인/취소 버튼
+    auto *btnLayout = new QHBoxLayout();
+    btnLayout->addStretch();
+    auto *okBtn = new QPushButton("확인", &dialog);
+    auto *cancelBtn = new QPushButton("취소", &dialog);
+    okBtn->setFixedWidth(80);
+    cancelBtn->setFixedWidth(80);
+    connect(okBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    btnLayout->addWidget(okBtn);
+    btnLayout->addSpacing(8);
+    btnLayout->addWidget(cancelBtn);
+    btnLayout->addStretch();
+    layout->addLayout(btnLayout);
+
+    // 팝업 위치: 노브 근처
+    QPoint globalPos = mapToGlobal(m_knobRects[channel].center());
+    dialog.move(globalPos.x() - dialog.width() / 2, globalPos.y() + 20);
+
+    if (dialog.exec() == QDialog::Accepted) {
+        emit smoothnessChanged(channel, m_channels[channel].smoothness);
+    } else {
+        // 취소 시 원래 값 복원
+        m_channels[channel].smoothness = oldValue;
+        update();
+    }
 }

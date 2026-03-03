@@ -476,7 +476,10 @@ void RecordingHubPage::setupUi()
         const auto &chState = m_xtouchWidget->channelState(ch);
         if (chState.mappedAxis < 0 || !m_engine) return;
 
-        double velocity = 30.0; // 기본 이동 속도
+        // DAMPING LEVEL(0~13) 값에 따라 이동 속도 조절
+        // 0 = 가장 빠름(100), 13 = 가장 부드러움(5)
+        int sm = chState.smoothness;
+        double velocity = (sm <= 0) ? 100.0 : qMax(5.0, 100.0 - sm * 7.3);
         m_engine->moveAbsolute(chState.mappedAxis, position, velocity);
 
         // 녹화 중이면 모션 프리뷰에 즉시 반영 (타이머 대기 없이 실시간 피드)
@@ -508,6 +511,15 @@ void RecordingHubPage::setupUi()
             m_motionPreview->addSample(axisNum, axisName, position);
             m_motionPreview->update();
         }
+    });
+
+    // DAMPING LEVEL 변경 시: 값 저장 (로그 표시)
+    connect(m_xtouchWidget, &XTouchExtenderWidget::smoothnessChanged, this, [this](int ch, int value) {
+        const auto &chState = m_xtouchWidget->channelState(ch);
+        Q_UNUSED(chState);
+        qDebug() << "[DAMPING LEVEL] CH" << (ch + 1)
+                 << "level =" << value
+                 << "(velocity:" << qMax(5.0, 100.0 - value * 7.3) << ")";
     });
 
     setupMidiTab();
@@ -565,10 +577,11 @@ void RecordingHubPage::setupUi()
     interpLayout->addWidget(m_p2pInterpolationCombo, 1);
     p2pInputLayout->addLayout(interpLayout);
 
-    // 빠른 작업 버튼 레이아웃
-    auto *quickBtnLayout = new QHBoxLayout();
-    quickBtnLayout->setSpacing(8);
-    m_captureCurrentBtn = new QPushButton("현재 위치 캡처", this);
+    // 하단 버튼 레이아웃 (일렬로 배열)
+    auto *btnLayout = new QHBoxLayout();
+    btnLayout->setSpacing(8);
+    
+    m_captureCurrentBtn = new QPushButton("현재위치캡처", this);
     m_captureCurrentBtn->setStyleSheet("QPushButton { background: #388E3C; color: white; font-weight: bold; padding: 6px 12px; border-radius: 3px; } QPushButton:hover { background: #43A047; }");
     m_captureCurrentBtn->setToolTip("모든 모터의 현재 위치를 새 포인트로 추가");
     connect(m_captureCurrentBtn, &QPushButton::clicked, this, &RecordingHubPage::onCaptureCurrentPosition);
@@ -577,15 +590,8 @@ void RecordingHubPage::setupUi()
     m_captureInitialBtn->setStyleSheet("QPushButton { background: #388E3C; color: white; font-weight: bold; padding: 6px 12px; border-radius: 3px; } QPushButton:hover { background: #43A047; }");
     m_captureInitialBtn->setToolTip("모든 모터의 초기 위치를 새 포인트로 추가");
     connect(m_captureInitialBtn, &QPushButton::clicked, this, &RecordingHubPage::onCaptureInitialPosition);
-    
-    quickBtnLayout->addWidget(m_captureCurrentBtn);
-    quickBtnLayout->addWidget(m_captureInitialBtn);
-    quickBtnLayout->addStretch();
-    p2pInputLayout->addLayout(quickBtnLayout);
 
-    // 버튼 레이아웃
-    auto *btnLayout = new QHBoxLayout();
-    m_addPointBtn = new QPushButton("포인트 추가", this);
+    m_addPointBtn = new QPushButton("포인트추가", this);
     m_addPointBtn->setStyleSheet("QPushButton { background: #388E3C; color: white; font-weight: bold; padding: 6px 12px; border-radius: 3px; } QPushButton:hover { background: #43A047; }");
     m_addPointBtn->setToolTip("빈 포인트 추가 (Enter 키)");
     connect(m_addPointBtn, &QPushButton::clicked, this, &RecordingHubPage::onAddP2PPoint);
@@ -595,11 +601,13 @@ void RecordingHubPage::setupUi()
     m_removePointBtn->setToolTip("선택된 포인트 삭제 (Delete 키)");
     connect(m_removePointBtn, &QPushButton::clicked, this, &RecordingHubPage::onRemoveP2PPoint);
 
-    m_plotGraphBtn = new QPushButton("곡선 미리보기", this);
-    m_plotGraphBtn->setStyleSheet("QPushButton { background: #1976D2; color: white; font-weight: bold; padding: 8px 16px; border-radius: 3px; font-size: 12px; } QPushButton:hover { background: #2196F3; }");
+    m_plotGraphBtn = new QPushButton("곡선미리보기", this);
+    m_plotGraphBtn->setStyleSheet("QPushButton { background: #1976D2; color: white; font-weight: bold; padding: 6px 12px; border-radius: 3px; } QPushButton:hover { background: #2196F3; }");
     m_plotGraphBtn->setToolTip("표의 포인트로 부드러운 곡선 모션 생성 및 미리보기");
     connect(m_plotGraphBtn, &QPushButton::clicked, this, &RecordingHubPage::onPlotP2PGraph);
 
+    btnLayout->addWidget(m_captureCurrentBtn);
+    btnLayout->addWidget(m_captureInitialBtn);
     btnLayout->addWidget(m_addPointBtn);
     btnLayout->addWidget(m_removePointBtn);
     btnLayout->addWidget(m_plotGraphBtn);
@@ -616,7 +624,7 @@ void RecordingHubPage::setupUi()
     
     // 조그운전 스위치 추가
     auto *jogLayout = new QHBoxLayout();
-    m_jogSwitch = new QCheckBox("조그운전", this);
+    m_jogSwitch = new QCheckBox("🕹 조그운전", this);
     m_jogSwitch->setStyleSheet(
         "QCheckBox { color: #ccc; font-size: 12px; padding: 4px; }"
         "QCheckBox::indicator { width: 18px; height: 18px; border: 2px solid #555; border-radius: 3px; background: #333; }"
@@ -630,7 +638,7 @@ void RecordingHubPage::setupUi()
     
     // 조그운전 팝업 다이얼로그 생성
     m_jogDialog = new QDialog(this);
-    m_jogDialog->setWindowTitle("조그운전");
+    m_jogDialog->setWindowTitle("🕹 조그운전");
     m_jogDialog->setModal(true);
     m_jogDialog->setStyleSheet(
         "QDialog { background: #1e1e1e; }"
@@ -733,6 +741,7 @@ void RecordingHubPage::setupUi()
         
         if (isP2PMode) {
             // P2P 모드: PLAY, STOP, SAVE 표시 (REC/녹화방식 숨김)
+            // 세션 없이도 SAVE/PLAY 활성화 (SAVE 시 자동 세션 생성)
             m_startRecordBtn->setVisible(false);
             m_stopRecordBtn->setVisible(true);
             m_stopRecordBtn->setEnabled(m_isRecording || m_isPlaying);
@@ -740,28 +749,12 @@ void RecordingHubPage::setupUi()
             m_saveMidiBtn->setVisible(false);
             m_midiRecordModeLabel->setVisible(false);
             m_midiRecordModeCombo->setVisible(false);
-            // P2P SAVE 버튼은 항상 표시, 세션이 있으면 활성화
+            // P2P SAVE 버튼은 항상 표시, 항상 활성화 (세션 없으면 SAVE 시 자동 생성)
             m_saveP2PBtn->setVisible(true);
-            bool enableP2PSave = false;
-            if (hasSession && m_sessionMgr) {
-                auto *session = m_sessionMgr->getSession(m_currentSessionId);
-                if (session && session->mode == RecordingMode::P2P) {
-                    enableP2PSave = true;
-                }
-            }
-            m_saveP2PBtn->setEnabled(enableP2PSave);
+            m_saveP2PBtn->setEnabled(true);
             
-            // P2P 데이터가 있으면 PLAY 활성화
-            bool hasData = false;
-            if (hasSession && m_sessionMgr) {
-                auto *session = m_sessionMgr->getSession(m_currentSessionId);
-                if (session) {
-                    for (auto it = session->p2pData.constBegin(); it != session->p2pData.constEnd(); ++it) {
-                        if (!it.value().isEmpty()) { hasData = true; break; }
-                    }
-                }
-            }
-            m_playBtn->setEnabled(hasData && !m_isRecording && !m_isPlaying);
+            // P2P PLAY 버튼: 항상 활성화 (PLAY 시 테이블 데이터로 자동 SAVE 후 재생)
+            m_playBtn->setEnabled(!m_isRecording && !m_isPlaying);
         } else {
             // MIDI 모드: 녹화방식 + REC, STOP, PLAY, SAVE 표시
             m_startRecordBtn->setVisible(true);
@@ -804,13 +797,14 @@ void RecordingHubPage::setupUi()
     bool isP2PTab = (m_modeTab->currentIndex() == 1);
     if (isP2PTab) {
         // P2P 모드: PLAY, STOP, SAVE 표시 (REC/녹화방식 숨김)
+        // 세션 없이도 SAVE/PLAY 활성화 (SAVE 시 자동 세션 생성)
         m_startRecordBtn->setVisible(false);
         m_stopRecordBtn->setVisible(true);
         m_stopRecordBtn->setEnabled(false);
         m_playBtn->setVisible(true);
-        m_playBtn->setEnabled(false);
+        m_playBtn->setEnabled(true);
         m_saveP2PBtn->setVisible(true);
-        m_saveP2PBtn->setEnabled(false);
+        m_saveP2PBtn->setEnabled(true);
         m_saveMidiBtn->setVisible(false);
         m_midiRecordModeLabel->setVisible(false);
         m_midiRecordModeCombo->setVisible(false);
@@ -1010,7 +1004,7 @@ void RecordingHubPage::onSessionSelected()
 {
     int row = m_sessionList->currentRow();
     if (!m_sessionMgr || row < 0) {
-        // 선택 해제 시 탭에 맞는 컨트롤은 표시하되 모두 비활성화
+        // 선택 해제 시 탭에 맞는 컨트롤은 표시하되 P2P는 SAVE/PLAY 활성 유지
         m_currentSessionId.clear();
         bool isP2PTab = (m_modeTab->currentIndex() == 1);
         if (isP2PTab) {
@@ -1018,9 +1012,9 @@ void RecordingHubPage::onSessionSelected()
             m_stopRecordBtn->setVisible(true);
             m_stopRecordBtn->setEnabled(false);
             m_playBtn->setVisible(true);
-            m_playBtn->setEnabled(false);
+            m_playBtn->setEnabled(true);  // 세션 없이도 활성화 (PLAY 시 자동 SAVE→세션 생성)
             m_saveP2PBtn->setVisible(true);
-            m_saveP2PBtn->setEnabled(false);
+            m_saveP2PBtn->setEnabled(true);  // 세션 없이도 활성화 (SAVE 시 자동 세션 생성)
             m_saveMidiBtn->setVisible(false);
             m_midiRecordModeLabel->setVisible(false);
             m_midiRecordModeCombo->setVisible(false);
@@ -1105,6 +1099,7 @@ void RecordingHubPage::onSessionSelected()
         // 탭 모드에 따라 버튼 표시/활성화 (세션이 선택되었으므로 활성화)
         if (isP2PTab) {
             // P2P 모드: PLAY, STOP, SAVE 표시 (REC/녹화방식 숨김)
+            // 세션 없이도 SAVE/PLAY 활성화 (SAVE 시 자동 세션 생성)
             m_startRecordBtn->setVisible(false);
             m_stopRecordBtn->setVisible(true);
             m_stopRecordBtn->setEnabled(false);  // 재생 시작 전까지 비활성
@@ -1113,23 +1108,12 @@ void RecordingHubPage::onSessionSelected()
             m_midiRecordModeLabel->setVisible(false);
             m_midiRecordModeCombo->setVisible(false);
             
-            // P2P SAVE 버튼: 항상 표시, P2P 세션이면 활성화
-            bool isP2PSession = (sessions[row].mode == RecordingMode::P2P);
+            // P2P SAVE 버튼: 항상 표시, 항상 활성화 (세션 없으면 SAVE 시 자동 생성)
             m_saveP2PBtn->setVisible(true);
-            m_saveP2PBtn->setEnabled(isP2PSession);
+            m_saveP2PBtn->setEnabled(true);
             
-            // P2P 세션 데이터가 있으면 PLAY 버튼 활성화
-            auto *session = m_sessionMgr->getSession(m_currentSessionId);
-            bool hasData = false;
-            if (session) {
-                for (auto it = session->p2pData.constBegin(); it != session->p2pData.constEnd(); ++it) {
-                    if (!it.value().isEmpty()) {
-                        hasData = true;
-                        break;
-                    }
-                }
-            }
-            m_playBtn->setEnabled(hasData && !m_isRecording && !m_isPlaying);
+            // P2P PLAY 버튼: 항상 활성화 (PLAY 시 테이블 데이터로 자동 SAVE 후 재생)
+            m_playBtn->setEnabled(!m_isRecording && !m_isPlaying);
         } else {
             // MIDI 모드: 녹화방식 + REC, STOP, PLAY, SAVE 표시
             m_startRecordBtn->setVisible(true);
@@ -1630,6 +1614,10 @@ void RecordingHubPage::onCaptureCurrentPosition()
         m_p2pPointTable->setHorizontalHeaderLabels(headers);
     }
 
+    // 시그널 차단: setItem 시 cellChanged가 발생하여 테이블 정렬이
+    // 중간에 일어나면 row 인덱스가 틀어져 축 위치값이 잘못된 행에 들어가는 버그 방지
+    m_p2pPointTable->blockSignals(true);
+
     // 표에 새 행 추가
     int row = m_p2pPointTable->rowCount();
     m_p2pPointTable->insertRow(row);
@@ -1675,7 +1663,8 @@ void RecordingHubPage::onCaptureCurrentPosition()
         m_p2pPointTable->setItem(row, col, angleItem);
     }
     
-    // 데이터 저장 (셀 변경 이벤트 트리거)
+    // 시그널 차단 해제 후 데이터 저장 (셀 변경 이벤트 트리거)
+    m_p2pPointTable->blockSignals(false);
     onP2PTableCellChanged(row, 1);
     
     // 다음 행으로 이동하여 계속 입력할 수 있도록
@@ -1702,6 +1691,10 @@ void RecordingHubPage::onCaptureInitialPosition()
         m_p2pPointTable->setColumnCount(headers.size());
         m_p2pPointTable->setHorizontalHeaderLabels(headers);
     }
+
+    // 시그널 차단: setItem 시 cellChanged가 발생하여 테이블 정렬이
+    // 중간에 일어나면 row 인덱스가 틀어져 축 위치값이 잘못된 행에 들어가는 버그 방지
+    m_p2pPointTable->blockSignals(true);
 
     // 표에 새 행 추가
     int row = m_p2pPointTable->rowCount();
@@ -1746,7 +1739,8 @@ void RecordingHubPage::onCaptureInitialPosition()
         m_p2pPointTable->setItem(row, col, angleItem);
     }
     
-    // 데이터 저장 (셀 변경 이벤트 트리거)
+    // 시그널 차단 해제 후 데이터 저장 (셀 변경 이벤트 트리거)
+    m_p2pPointTable->blockSignals(false);
     onP2PTableCellChanged(row, 1);
     
     // 다음 행으로 이동하여 계속 입력할 수 있도록
@@ -2716,7 +2710,20 @@ void RecordingHubPage::onSaveMidiData()
 
 void RecordingHubPage::onPlayRecording()
 {
-    if (!m_sessionMgr || m_currentSessionId.isEmpty()) {
+    // P2P 모드에서 세션이 없거나 데이터가 없으면 자동으로 SAVE(세션 생성 포함) 후 재생
+    bool isP2PTab = (m_modeTab->currentIndex() == 1);
+    
+    if (isP2PTab && (m_currentSessionId.isEmpty() || !m_sessionMgr)) {
+        // P2P 모드: 세션 없으면 자동으로 SAVE 실행 (SAVE 내부에서 세션 자동 생성)
+        if (m_sessionMgr) {
+            onSaveP2PData();
+            // SAVE 후에도 세션이 없으면 (데이터 부족 등) 중단
+            if (m_currentSessionId.isEmpty()) return;
+        } else {
+            QMessageBox::warning(this, "경고", "세션 관리자가 없습니다.");
+            return;
+        }
+    } else if (!isP2PTab && (!m_sessionMgr || m_currentSessionId.isEmpty())) {
         QMessageBox::warning(this, "경고", "세션을 먼저 선택하세요.");
         return;
     }
@@ -2737,16 +2744,31 @@ void RecordingHubPage::onPlayRecording()
             }
         }
     } else {
+        // P2P 모드: 세션에 데이터가 없으면 자동으로 SAVE 시도
         for (auto it = session->p2pData.constBegin(); it != session->p2pData.constEnd(); ++it) {
             if (!it.value().isEmpty()) {
                 hasData = true;
                 break;
             }
         }
+        if (!hasData) {
+            // 테이블에 데이터가 있을 수 있으므로 SAVE 시도
+            onSaveP2PData();
+            // SAVE 후 다시 세션 확인
+            session = m_sessionMgr->getSession(m_currentSessionId);
+            if (session) {
+                for (auto it = session->p2pData.constBegin(); it != session->p2pData.constEnd(); ++it) {
+                    if (!it.value().isEmpty()) {
+                        hasData = true;
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     if (!hasData) {
-        QMessageBox::information(this, "알림", "재생할 데이터가 없습니다. 먼저 녹화를 완료하세요.");
+        QMessageBox::information(this, "알림", "재생할 데이터가 없습니다. 포인트를 추가한 후 다시 시도해주세요.");
         return;
     }
 

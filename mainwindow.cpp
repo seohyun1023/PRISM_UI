@@ -270,6 +270,8 @@ void MainWindow::setupConnections()
         connect(m_rangeLimitPage, &RangeLimitPage::rangeConfigured, this, &MainWindow::onRangeConfigured);
         connect(m_rangeLimitPage, &RangeLimitPage::motorStateChanged, this, [this](int axisNumber, const MotorState &state) {
             if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
+            // 레인지설정에서 모터 위치 변경을 녹화 허브에 전달 (P2P 현재위치 캡처 시 올바른 값 사용)
+            if (m_recordingPage) m_recordingPage->updateMotorState(axisNumber, state);
             // EngineClient 내부 모터 상태 동기화 (초기화 시 현재 위치 반영)
             if (m_engine) m_engine->syncMotorPosition(axisNumber, state);
         });
@@ -294,6 +296,8 @@ void MainWindow::setupConnections()
             // 모션 재생 시 모터 상태 변경을 축 상태 패널과 범위 제한 페이지에 전달
             if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
             if (m_rangeLimitPage) m_rangeLimitPage->updateMotorState(axisNumber, state);
+            // 모션 재생 시 위치 변경을 녹화 허브에 전달 (P2P 현재위치 캡처 시 올바른 값 사용)
+            if (m_recordingPage) m_recordingPage->updateMotorState(axisNumber, state);
             // EngineClient 내부 모터 상태 동기화
             if (m_engine) m_engine->syncMotorPosition(axisNumber, state);
         });
@@ -305,6 +309,9 @@ void MainWindow::setupConnections()
         connect(m_operationPage, &OperationSettingsPage::motorStateChanged, this, [this](int axisNumber, const MotorState &state) {
             // 운용설정에서 모션 재생 시 모터 상태 변경을 축 상태 패널에 전달
             if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
+            // 운용설정에서 모터 위치 변경을 레인지, 녹화 허브에 전달
+            if (m_rangeLimitPage) m_rangeLimitPage->updateMotorState(axisNumber, state);
+            if (m_recordingPage) m_recordingPage->updateMotorState(axisNumber, state);
             // EngineClient 내부 모터 상태 동기화
             if (m_engine) m_engine->syncMotorPosition(axisNumber, state);
         });

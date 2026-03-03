@@ -14,6 +14,7 @@
 struct ChannelStripState {
     int faderValue = 0;       // 0~127 MIDI 값
     int knobValue = 64;       // 0~127 로터리 인코더 값
+    int smoothness = 0;       // 0~13 DAMPING LEVEL (LED 링 표시)
     int vuLevel = 0;          // 0~8 VU 미터 레벨
     bool recOn = false;       // Rec 버튼
     bool soloOn = false;      // Solo 버튼
@@ -46,6 +47,7 @@ public:
     void setCurrentPosition(int channel, double position);
     void setAxisRange(int channel, double limitMin, double limitMax);
     void setScribbleColor(int channel, const QColor &color);
+    void setSmoothness(int channel, int value);    // 0~13 DAMPING LEVEL
 
     // 전체 상태 접근
     const ChannelStripState &channelState(int ch) const;
@@ -65,6 +67,7 @@ signals:
     void faderPositionChanged(int channel, double position); // 페이더 → 모터 위치 직접 전달
     void channelClicked(int channel);
     void scribbleClicked(int channel);  // LCD 스크리블 스트립 클릭
+    void smoothnessChanged(int channel, int value); // 0~13 DAMPING LEVEL 변경
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -85,9 +88,13 @@ private:
     void drawScribbleStrip(QPainter &painter, int x, int y, int w, int h, const QString &text, const QString &valueText, const QColor &bgColor);
     void drawDeviceFrame(QPainter &painter, int w, int h);
     int channelAtPos(const QPoint &pos) const;
+    void showSmoothnessPopup(int channel);
 
     QVector<ChannelStripState> m_channels;
     int m_selectedChannel = -1;
+
+    // 채널별 로터리 인코더(LED 링) 영역 (클릭 감지용)
+    QRect m_knobRects[NUM_CHANNELS];
 
     // 채널별 스크리블 스트립 영역 (클릭 감지용)
     QRect m_scribbleRects[NUM_CHANNELS];

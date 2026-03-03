@@ -714,7 +714,7 @@ void RangeLimitPage::setupUi()
     rightLayout->addWidget(stateGroup);
 
     // === 조그운전 그룹 ===
-    auto *jogGroup = new QGroupBox("조그운전", this);
+    auto *jogGroup = new QGroupBox("🕹 조그운전", this);
     jogGroup->setStyleSheet(groupStyle);
     auto *jogLayout = new QVBoxLayout(jogGroup);
     jogLayout->setSpacing(8);
