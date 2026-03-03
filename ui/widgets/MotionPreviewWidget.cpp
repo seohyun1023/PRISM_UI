@@ -101,11 +101,38 @@ void MotionPreviewWidget::setAxisInfo(int axisNumber, const QString &name, const
 void MotionPreviewWidget::clearAll()
 {
     m_tracks.clear();
+    m_legendHitRects.clear();
     m_elapsed = 0.0;
     m_recording = false;
     m_yScaleFactor = 1.0;  // 스케일 리셋
     m_yCenter = 0.0;
     update();
+}
+
+// ── 축 가시성 토글 ────────────────────────────────
+void MotionPreviewWidget::setAxisVisible(int axisNumber, bool visible)
+{
+    if (m_tracks.contains(axisNumber)) {
+        m_tracks[axisNumber].visible = visible;
+        update();
+    }
+}
+
+bool MotionPreviewWidget::isAxisVisible(int axisNumber) const
+{
+    if (m_tracks.contains(axisNumber))
+        return m_tracks[axisNumber].visible;
+    return true;
+}
+
+QSet<int> MotionPreviewWidget::getHiddenAxes() const
+{
+    QSet<int> hidden;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        if (!it.value().visible)
+            hidden.insert(it.key());
+    }
+    return hidden;
 }
 
 void MotionPreviewWidget::clearAxisTrack(int axisNumber)
@@ -285,57 +312,175 @@ QPainterPath MotionPreviewWidget::createPath(const QVector<QPointF> &pts, Interp
     return path;
 }
 
+// ── 스크럽 모드 설정 ────────────────────────────────
+void MotionPreviewWidget::setScrubEnabled(bool enabled)
+{
+    m_scrubEnabled = enabled;
+    if (!enabled && m_isDragging) {
+        m_isDragging = false;
+        emit scrubFinished();
+    }
+    setCursor(enabled ? Qt::OpenHandCursor : Qt::ArrowCursor);
+}
+
+// ── 시간↔X 좌표 변환 (공통 유틸) ────────────────────
+double MotionPreviewWidget::timeFromX(double x) const
+{
+    const int marginL = 50;
+    const int marginR = 12;
+    const int graphW = width() - marginL - marginR;
+    if (graphW <= 0) return 0.0;
+
+    // P2P 데이터가 있는지 확인하여 시간 범위 계산
+    bool hasP2PData = false;
+    double p2pMaxTime = 0.0;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        if (it.value().isP2PData && !it.value().samples.isEmpty()) {
+            hasP2PData = true;
+            for (const auto &s : it.value().samples) {
+                if (s.first > p2pMaxTime) p2pMaxTime = s.first;
+            }
+        }
+    }
+
+    double timeEnd, timeStart;
+    if (hasP2PData && p2pMaxTime > 0) {
+        timeEnd = p2pMaxTime * 1.05;
+        timeStart = 0.0;
+    } else {
+        timeEnd = qMax(m_elapsed, m_visibleDuration);
+        timeStart = timeEnd - m_visibleDuration;
+        if (timeStart < 0.0) timeStart = 0.0;
+    }
+
+    double ratio = (x - marginL) / graphW;
+    ratio = qBound(0.0, ratio, 1.0);
+    return timeStart + (timeEnd - timeStart) * ratio;
+}
+
 // ── 마우스 이벤트 ──────────────────────────────────
 void MotionPreviewWidget::mousePressEvent(QMouseEvent *event)
 {
+    // ★ 범례 영역 좌클릭: 축 가시성 토글
+    if (event->button() == Qt::LeftButton) {
+        for (auto it = m_legendHitRects.constBegin(); it != m_legendHitRects.constEnd(); ++it) {
+            if (it.value().contains(event->pos())) {
+                int axisNum = it.key();
+                bool newVisible = !m_tracks[axisNum].visible;
+                m_tracks[axisNum].visible = newVisible;
+                update();
+                emit axisVisibilityChanged(axisNum, newVisible);
+                return;  // 범례 클릭이면 스크럽/시간 이동 하지 않음
+            }
+        }
+    }
+
+    // ★ 범례 영역 우클릭: 컨텍스트 메뉴 (축 삭제 등)
+    if (event->button() == Qt::RightButton) {
+        for (auto it = m_legendHitRects.constBegin(); it != m_legendHitRects.constEnd(); ++it) {
+            if (it.value().contains(event->pos())) {
+                int axisNum = it.key();
+                emit axisRightClicked(axisNum, mapToGlobal(event->pos()));
+                return;
+            }
+        }
+    }
+
     const int marginL = 50;
     const int marginR = 12;
     const int marginT = 24;
     const int marginB = 20;
-    
+
     const int w = width();
     const int h = height();
     const int graphW = w - marginL - marginR;
     const int graphH = h - marginT - marginB;
-    
+
     // 그래프 영역 내 클릭인지 확인
     QPointF pos = event->pos();
-    if (pos.x() >= marginL && pos.x() <= marginL + graphW && 
+    if (pos.x() >= marginL && pos.x() <= marginL + graphW &&
         pos.y() >= marginT && pos.y() <= marginT + graphH) {
-        
-        // P2P 데이터가 있는지 확인하여 시간 범위 계산
-        bool hasP2PData = false;
-        double p2pMaxTime = 0.0;
-        for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
-            if (it.value().isP2PData && !it.value().samples.isEmpty()) {
-                hasP2PData = true;
-                for (const auto &s : it.value().samples) {
-                    if (s.first > p2pMaxTime) p2pMaxTime = s.first;
-                }
+
+        if (m_scrubEnabled) {
+            // 스크럽 모드: 드래그 시작 (현재 플레이헤드 위치에서 시작 — 점프 안 함!)
+            m_isDragging = true;
+            m_lastDragTime = m_currentTime;
+            m_scrubElapsed.start();  // 경과 시간 측정 시작
+            setCursor(Qt::ClosedHandCursor);
+            emit scrubStarted();
+        } else {
+            // 기존 동작: 클릭한 위치로 시간 이동
+            double clickedTime = timeFromX(pos.x());
+            m_currentTime = clickedTime;
+            emit timeClicked(clickedTime);
+            update();
+        }
+    }
+
+    QWidget::mousePressEvent(event);
+}
+
+void MotionPreviewWidget::mouseMoveEvent(QMouseEvent *event)
+{
+    // ★ 범례 위 호버 시 커서 변경 (손가락 포인터)
+    if (!m_isDragging) {
+        bool overLegend = false;
+        for (auto it = m_legendHitRects.constBegin(); it != m_legendHitRects.constEnd(); ++it) {
+            if (it.value().contains(event->pos())) {
+                overLegend = true;
+                break;
             }
         }
-        
-        double timeEnd, timeStart;
-        if (hasP2PData && p2pMaxTime > 0) {
-            timeEnd = p2pMaxTime * 1.05;
-            timeStart = 0.0;
+        if (overLegend) {
+            setCursor(Qt::PointingHandCursor);
+        } else if (!m_scrubEnabled) {
+            setCursor(Qt::ArrowCursor);
         } else {
-            timeEnd = qMax(m_elapsed, m_visibleDuration);
-            timeStart = timeEnd - m_visibleDuration;
-            if (timeStart < 0.0) timeStart = 0.0;
+            setCursor(Qt::OpenHandCursor);
         }
-        
-        // 클릭한 X 위치를 시간으로 변환
-        double ratio = (pos.x() - marginL) / graphW;
-        ratio = qBound(0.0, ratio, 1.0);
-        double clickedTime = timeStart + (timeEnd - timeStart) * ratio;
-        
-        m_currentTime = clickedTime;
-        emit timeClicked(clickedTime);
-        update();
     }
-    
-    QWidget::mousePressEvent(event);
+
+    if (m_isDragging && m_scrubEnabled) {
+        QPointF pos = event->pos();
+        double desiredTime = timeFromX(pos.x());
+
+        // 실제 경과 시간 기반으로 최대 이동량 계산 (정확한 배속 제한)
+        double elapsedSec = m_scrubElapsed.elapsed() / 1000.0;  // ms → sec
+        m_scrubElapsed.restart();
+
+        // 최소 1ms, 최대 50ms로 클램프 (극단적 값 방지)
+        elapsedSec = qBound(0.001, elapsedSec, 0.05);
+
+        // 최대 허용 이동량 = 실제 경과 시간 × 배속 배율
+        double maxDelta = elapsedSec * m_maxScrubRate;
+
+        double delta = desiredTime - m_lastDragTime;
+        double clampedDelta = qBound(-maxDelta, delta, maxDelta);
+
+        double newTime = m_lastDragTime + clampedDelta;
+        newTime = qMax(0.0, newTime);
+
+        // 시간이 실제로 변경된 경우에만 업데이트
+        if (qAbs(newTime - m_lastDragTime) > 0.0001) {
+            m_lastDragTime = newTime;
+            m_currentTime = newTime;
+            emit timeDragged(newTime);
+            update();
+        }
+    }
+
+    QWidget::mouseMoveEvent(event);
+}
+
+void MotionPreviewWidget::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (m_isDragging) {
+        m_isDragging = false;
+        setCursor(m_scrubEnabled ? Qt::OpenHandCursor : Qt::ArrowCursor);
+        emit scrubFinished();
+    }
+
+    QWidget::mouseReleaseEvent(event);
 }
 
 // ── 휠 이벤트 (스케일 변경) ────────────────────────
@@ -599,6 +744,9 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
         const AxisTrack &track = it.value();
         if (track.samples.size() < 2) continue;
 
+        // ★ 숨김 축은 그래프를 그리지 않음
+        if (!track.visible) continue;
+
         // 샘플 좌표 배열 준비
         QVector<QPointF> pts;
         pts.reserve(track.samples.size());
@@ -711,10 +859,13 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
 
     p.setClipping(false);
 
-    // ── 범례 (우상단) ──
+    // ── 범례 (우상단, 클릭 가능한 축 토글) ──
     p.setFont(QFont("Segoe UI", 8));
     legendX = marginL + graphW - 10;
     legendY = marginT + 6;
+
+    // 범례 히트 영역 초기화
+    m_legendHitRects.clear();
 
     // 먼저 범례 폭 계산
     QVector<QPair<int, const AxisTrack*>> legendItems;
@@ -727,35 +878,63 @@ void MotionPreviewWidget::paintEvent(QPaintEvent * /*event*/)
     int legendItemW = 0;
     QFontMetrics fm(p.font());
     for (const auto &item : legendItems) {
-        int tw = fm.horizontalAdvance(item.second->name + " 000.0");
+        // OFF 텍스트가 들어갈 공간도 고려
+        int tw = fm.horizontalAdvance(item.second->name + "  000.0");
+        int twOff = fm.horizontalAdvance(item.second->name + "  (OFF)");
         if (tw > legendItemW) legendItemW = tw;
+        if (twOff > legendItemW) legendItemW = twOff;
     }
-    int legendTotalH = legendItems.size() * 16 + 6;
-    int legendTotalW = legendItemW + 24;
+    int legendRowH = 18;  // 각 행 높이 (약간 더 여유 — 클릭 영역)
+    int legendTotalH = legendItems.size() * legendRowH + 8;
+    int legendTotalW = legendItemW + 30;  // 체크박스 공간 추가
 
     int lx0 = marginL + graphW - legendTotalW - 4;
     int ly0 = marginT + 4;
 
     // 범례 배경
-    QColor legendBg(22, 22, 22, 180);
+    QColor legendBg(22, 22, 22, 200);
     p.setBrush(legendBg);
     p.setPen(QPen(QColor(60, 60, 60), 1));
     p.drawRoundedRect(lx0, ly0, legendTotalW, legendTotalH, 3, 3);
 
-    int lyy = ly0 + 4;
+    int lyy = ly0 + 5;
     for (const auto &item : legendItems) {
+        int axisNum = item.first;
         const AxisTrack &track = *item.second;
-        // 색상 사각형
-        p.setBrush(track.color);
-        p.setPen(Qt::NoPen);
-        p.drawRoundedRect(lx0 + 6, lyy + 2, 10, 10, 2, 2);
 
-        // 텍스트
-        p.setPen(QColor(200, 200, 200));
-        double lastVal = track.samples.isEmpty() ? 0.0 : track.samples.last().second;
-        p.drawText(lx0 + 20, lyy, legendTotalW - 24, 14, Qt::AlignLeft | Qt::AlignVCenter,
-                   QString("%1  %2").arg(track.name).arg(lastVal, 0, 'f', 1));
-        lyy += 16;
+        // ★ 히트 영역 저장 (클릭 감지용)
+        QRect hitRect(lx0, lyy - 2, legendTotalW, legendRowH);
+        m_legendHitRects[axisNum] = hitRect;
+
+        if (track.visible) {
+            // ── 활성 축: 색상 체크박스 ──
+            // 체크박스 배경
+            p.setBrush(track.color);
+            p.setPen(Qt::NoPen);
+            p.drawRoundedRect(lx0 + 5, lyy + 1, 13, 13, 2, 2);
+            // 체크마크 (✓)
+            p.setPen(QPen(Qt::white, 1.5));
+            p.drawLine(lx0 + 8, lyy + 7, lx0 + 10, lyy + 10);
+            p.drawLine(lx0 + 10, lyy + 10, lx0 + 15, lyy + 4);
+
+            // 축 이름 + 현재 값
+            p.setPen(QColor(200, 200, 200));
+            double lastVal = track.samples.isEmpty() ? 0.0 : track.samples.last().second;
+            p.drawText(lx0 + 22, lyy, legendTotalW - 26, 15, Qt::AlignLeft | Qt::AlignVCenter,
+                       QString("%1  %2").arg(track.name).arg(lastVal, 0, 'f', 1));
+        } else {
+            // ── 비활성 축: 빈 체크박스 ──
+            p.setBrush(QColor(40, 40, 44));
+            p.setPen(QPen(QColor(80, 80, 80), 1));
+            p.drawRoundedRect(lx0 + 5, lyy + 1, 13, 13, 2, 2);
+
+            // 축 이름 + OFF 표시 (회색)
+            p.setPen(QColor(90, 90, 90));
+            p.drawText(lx0 + 22, lyy, legendTotalW - 26, 15, Qt::AlignLeft | Qt::AlignVCenter,
+                       QString("%1  (OFF)").arg(track.name));
+        }
+
+        lyy += legendRowH;
     }
 
     // ── 테두리 ──

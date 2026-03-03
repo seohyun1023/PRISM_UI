@@ -7,7 +7,9 @@
 #include <QPair>
 #include <QColor>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QWheelEvent>
+#include <QSet>
 
 /**
  * @class MotionPreviewWidget
@@ -79,13 +81,43 @@ public:
     /** 현재 시간 위치 가져오기 */
     double currentTime() const { return m_currentTime; }
 
+    /** 스크럽 모드 활성화/비활성화 */
+    void setScrubEnabled(bool enabled);
+    bool isScrubEnabled() const { return m_scrubEnabled; }
+
+    /** 스크럽 최대 이동 속도 설정 (배속 배율, 기본 4.0 = 4배속) */
+    void setMaxScrubRate(double rate) { m_maxScrubRate = qMax(0.1, rate); }
+    double maxScrubRate() const { return m_maxScrubRate; }
+
+    /** 축 가시성 설정 (토글) */
+    void setAxisVisible(int axisNumber, bool visible);
+    bool isAxisVisible(int axisNumber) const;
+
+    /** 비활성(숨김) 축 목록 가져오기 */
+    QSet<int> getHiddenAxes() const;
+
 signals:
     /** 시간바 클릭 시 발생 (클릭한 시간 위치) */
     void timeClicked(double time);
 
+    /** 드래그 스크러빙 시 발생 (드래그 중 연속 시간 위치) */
+    void timeDragged(double time);
+
+    /** 드래그 시작/종료 시 발생 */
+    void scrubStarted();
+    void scrubFinished();
+
+    /** 범례 클릭으로 축 가시성 변경 시 발생 */
+    void axisVisibilityChanged(int axisNumber, bool visible);
+
+    /** 범례 우클릭 시 발생 (축 삭제 등 컨텍스트 메뉴용) */
+    void axisRightClicked(int axisNumber, const QPoint &globalPos);
+
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
 
 private:
@@ -95,6 +127,7 @@ private:
         QVector<QPair<double, double>> samples;   // (time, position) - 샘플링된 모든 포인트
         QVector<QPair<double, double>> originalPoints;  // (time, position) - 사용자가 입력한 원본 포인트
         bool isP2PData = false;  // P2P 데이터인지 여부 (모든 포인트 표시)
+        bool visible = true;     // 축 표시 여부 (범례 토글)
     };
 
     QMap<int, AxisTrack> m_tracks;  // key = axisNumber
@@ -106,12 +139,25 @@ private:
     double m_yScaleFactor = 1.0;  // Y축 스케일 팩터 (1.0 = 자동, < 1.0 = 확대, > 1.0 = 축소)
     double m_yCenter = 0.0;  // Y축 중앙값 (스케일 변경 시 기준점)
 
+    // 드래그 스크러빙
+    bool m_isDragging = false;
+    double m_lastDragTime = 0.0;        // 마지막 드래그 시 시간 위치
+    double m_maxScrubRate = 4.0;        // 스크럽 최대 배속 (4.0 = 녹화 영상 대비 4배속)
+    bool m_scrubEnabled = false;        // 스크럽 모드 활성화 여부
+    QElapsedTimer m_scrubElapsed;       // 마우스 이벤트 간 실제 경과 시간 측정
+
     // 축별 자동 색상
     static const QVector<QColor>& defaultColors();
     QColor nextColor() const;
 
     // 보간 방식에 따른 경로 생성
     QPainterPath createPath(const QVector<QPointF> &pts, InterpolationType type) const;
+
+    // 시간↔X 좌표 변환 (공통 유틸)
+    double timeFromX(double x) const;
+
+    // 범례 클릭 히트 영역 (축별 범례 항목의 화면 좌표)
+    QMap<int, QRect> m_legendHitRects;
 };
 
 #endif // MOTIONPREVIEWWIDGET_H

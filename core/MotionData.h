@@ -93,6 +93,7 @@ struct MotionData {
 class SessionManager {
 public:
     QString createSession(const QString &name, RecordingMode mode);
+    QString duplicateSession(const QString &sessionId, const QString &newName = QString());  // 세션 복제
     void removeSession(const QString &sessionId);
     RecordingSession* getSession(const QString &sessionId);
     const QVector<RecordingSession>& allSessions() const;

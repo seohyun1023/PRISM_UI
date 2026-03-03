@@ -50,6 +50,7 @@ signals:
 
 private slots:
     void onCreateSession();
+    void onDuplicateSession();
     void onDeleteSession();
     void onSessionSelected();
     void onStartRecording();
@@ -71,6 +72,12 @@ private slots:
     void onJogCCW();
     void onJogStop();
     void onJogSimulationTimer();
+    void onScrubSwitchToggled(bool checked);
+    void onScrubTimeDragged(double time);
+    void onScrubStarted();
+    void onScrubFinished();
+    void onAxisRightClicked(int axisNumber, const QPoint &globalPos);
+    void onDeleteAxisData(int axisNumber);
 
 private:
     void setupUi();
@@ -97,6 +104,7 @@ private:
     QListWidget *m_sessionList;
     QLineEdit *m_sessionNameEdit;
     QPushButton *m_createSessionBtn;
+    QPushButton *m_duplicateSessionBtn;
     QPushButton *m_deleteSessionBtn;
 
     // 녹화 컨트롤
@@ -134,6 +142,10 @@ private:
     QPushButton *m_removePointBtn;
     QPushButton *m_plotGraphBtn;  // 그래프 그리기 버튼
     
+    // P2P 스크럽 이동
+    QCheckBox *m_scrubSwitch = nullptr;  // 스크럽 이동 스위치
+    bool m_isScrubbing = false;          // 스크럽 중 플래그
+
     // 조그운전
     QCheckBox *m_jogSwitch;  // 조그운전 스위치
     QDialog *m_jogDialog;  // 조그운전 팝업 다이얼로그

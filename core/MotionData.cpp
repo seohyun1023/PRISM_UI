@@ -242,6 +242,30 @@ QString SessionManager::createSession(const QString &name, RecordingMode mode)
     return session.sessionId;
 }
 
+QString SessionManager::duplicateSession(const QString &sessionId, const QString &newName)
+{
+    // 원본 세션 찾기
+    const RecordingSession *source = nullptr;
+    for (const auto &s : m_sessions) {
+        if (s.sessionId == sessionId) {
+            source = &s;
+            break;
+        }
+    }
+    if (!source) return QString();
+
+    // 깊은 복사 (새 ID, 새 이름, 새 시각)
+    RecordingSession copy = *source;  // 구조체 전체 복사 (QMap, QVector 모두 deep copy)
+    copy.sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    copy.sessionName = newName.isEmpty()
+        ? QString("%1 (복사)").arg(source->sessionName)
+        : newName;
+    copy.createdAt = QDateTime::currentDateTime();
+
+    m_sessions.append(copy);
+    return copy.sessionId;
+}
+
 void SessionManager::removeSession(const QString &sessionId)
 {
     for (int i = 0; i < m_sessions.size(); ++i) {

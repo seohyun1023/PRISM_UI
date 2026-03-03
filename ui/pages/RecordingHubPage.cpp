@@ -59,6 +59,34 @@ RecordingHubPage::RecordingHubPage(EngineClient *engine, QWidget *parent)
                 // 현재는 시각적 표시만 업데이트
             }
         });
+
+        // 모션 프리뷰 스크럽 이벤트 연결
+        connect(m_motionPreview, &MotionPreviewWidget::timeDragged,
+                this, &RecordingHubPage::onScrubTimeDragged);
+        connect(m_motionPreview, &MotionPreviewWidget::scrubStarted,
+                this, &RecordingHubPage::onScrubStarted);
+        connect(m_motionPreview, &MotionPreviewWidget::scrubFinished,
+                this, &RecordingHubPage::onScrubFinished);
+
+        // ★ 모션 프리뷰에서 축 토글 (시각적 전용 — 재생에는 영향 없음)
+        // 프리뷰 범례 클릭 시 해당 축의 그래프만 숨김/표시합니다.
+        // 재생 시에는 세션에 저장된 모든 축이 동작합니다.
+        // 축을 실제로 재생에서 제외하려면 우클릭 → "축 데이터 삭제"를 사용하세요.
+        connect(m_motionPreview, &MotionPreviewWidget::axisVisibilityChanged,
+                this, [this](int axisNumber, bool visible) {
+            // 세션의 axisEnabled에 시각적 상태 저장 (세션 전환 시 복원용)
+            if (!m_sessionMgr || m_currentSessionId.isEmpty()) return;
+            auto *session = m_sessionMgr->getSession(m_currentSessionId);
+            if (session) {
+                session->axisEnabled[axisNumber] = visible;
+                qDebug() << "[RecordingHub] 프리뷰 축" << axisNumber
+                         << (visible ? "표시" : "숨김") << "(시각적 전용, 재생 영향 없음)";
+            }
+        });
+
+        // ★ 모션 프리뷰 범례 우클릭 → 축 삭제 컨텍스트 메뉴
+        connect(m_motionPreview, &MotionPreviewWidget::axisRightClicked,
+                this, &RecordingHubPage::onAxisRightClicked);
     }
 }
 
@@ -227,10 +255,15 @@ void RecordingHubPage::setupUi()
     m_createSessionBtn = new QPushButton("생성", this);
     m_createSessionBtn->setStyleSheet("QPushButton { background: #388E3C; color: white; font-weight: bold; padding: 4px; border-radius: 3px; font-size: 11px; } QPushButton:hover { background: #43A047; }");
     connect(m_createSessionBtn, &QPushButton::clicked, this, &RecordingHubPage::onCreateSession);
+    m_duplicateSessionBtn = new QPushButton("복제", this);
+    m_duplicateSessionBtn->setStyleSheet("QPushButton { background: #1565C0; color: white; font-weight: bold; padding: 4px; border-radius: 3px; font-size: 11px; } QPushButton:hover { background: #1976D2; }");
+    m_duplicateSessionBtn->setToolTip("선택한 세션의 모든 데이터를 복사하여 새 세션을 만듭니다.\n복사본에서 특정 축을 삭제한 후 다시 녹화할 수 있습니다.");
+    connect(m_duplicateSessionBtn, &QPushButton::clicked, this, &RecordingHubPage::onDuplicateSession);
     m_deleteSessionBtn = new QPushButton("삭제", this);
     m_deleteSessionBtn->setStyleSheet("QPushButton { background: #C62828; color: white; font-weight: bold; padding: 4px; border-radius: 3px; font-size: 11px; } QPushButton:hover { background: #E53935; }");
     connect(m_deleteSessionBtn, &QPushButton::clicked, this, &RecordingHubPage::onDeleteSession);
     sessionBtnLayout->addWidget(m_createSessionBtn);
+    sessionBtnLayout->addWidget(m_duplicateSessionBtn);
     sessionBtnLayout->addWidget(m_deleteSessionBtn);
     sessionLayout->addLayout(sessionBtnLayout);
 
@@ -347,6 +380,25 @@ void RecordingHubPage::setupUi()
     m_motionPreview = new MotionPreviewWidget(this);
     m_motionPreview->setStyleSheet("border: 1px solid #444; border-radius: 4px;");
     rightLayout->addWidget(m_motionPreview);
+
+    // ── 스크럽 이동 스위치 (MIDI/P2P 공통 — 모션 프리뷰 바로 아래) ──
+    auto *scrubLayout = new QHBoxLayout();
+    scrubLayout->setContentsMargins(0, 0, 0, 0);
+    m_scrubSwitch = new QCheckBox("🎚 스크럽 이동 (그래프 드래그로 위치 이동)", this);
+    m_scrubSwitch->setStyleSheet(
+        "QCheckBox { color: #ccc; font-size: 12px; padding: 4px; }"
+        "QCheckBox::indicator { width: 18px; height: 18px; border: 2px solid #555; border-radius: 3px; background: #333; }"
+        "QCheckBox::indicator:checked { background: #1565C0; border-color: #1976D2; }"
+        "QCheckBox::indicator:hover { border-color: #777; }"
+    );
+    m_scrubSwitch->setToolTip("활성화하면 모션 프리뷰 그래프를 마우스로 드래그하여\n"
+                               "녹화된 경로를 따라 각 위치로 천천히 이동할 수 있습니다.\n"
+                               "한번에 휙 이동하지 않고 마우스를 끌어야만 이동합니다.\n"
+                               "MIDI 녹화, P2P 녹화 모두 사용 가능합니다.");
+    connect(m_scrubSwitch, &QCheckBox::toggled, this, &RecordingHubPage::onScrubSwitchToggled);
+    scrubLayout->addWidget(m_scrubSwitch);
+    scrubLayout->addStretch();
+    rightLayout->addLayout(scrubLayout);
 
     m_modeTab = new QTabWidget(this);
     m_modeTab->setStyleSheet(
@@ -635,7 +687,7 @@ void RecordingHubPage::setupUi()
     jogLayout->addWidget(m_jogSwitch);
     jogLayout->addStretch();
     p2pLayout->addLayout(jogLayout);
-    
+
     // 조그운전 팝업 다이얼로그 생성
     m_jogDialog = new QDialog(this);
     m_jogDialog->setWindowTitle("🕹 조그운전");
@@ -984,6 +1036,43 @@ void RecordingHubPage::onCreateSession()
     emit sessionListChanged();
 }
 
+void RecordingHubPage::onDuplicateSession()
+{
+    if (!m_sessionMgr) return;
+    int row = m_sessionList->currentRow();
+    if (row < 0) {
+        QMessageBox::information(this, "알림", "복제할 세션을 먼저 선택하세요.");
+        return;
+    }
+
+    const auto &sessions = m_sessionMgr->allSessions();
+    if (row >= sessions.size()) return;
+
+    const QString &sourceId = sessions[row].sessionId;
+    QString newId = m_sessionMgr->duplicateSession(sourceId);
+    if (newId.isEmpty()) {
+        QMessageBox::warning(this, "경고", "세션 복제에 실패했습니다.");
+        return;
+    }
+
+    refreshSessionList();
+
+    // 복제된 세션을 자동으로 선택
+    const auto &updatedSessions = m_sessionMgr->allSessions();
+    for (int i = 0; i < updatedSessions.size(); ++i) {
+        if (updatedSessions[i].sessionId == newId) {
+            m_sessionList->setCurrentRow(i);
+            break;
+        }
+    }
+
+    // 세션 목록 변경 시그널 발생
+    emit sessionListChanged();
+
+    qDebug() << "[RecordingHub] 세션 복제 완료:" << sessions[row].sessionName << "→" 
+             << m_sessionMgr->getSession(newId)->sessionName;
+}
+
 void RecordingHubPage::onDeleteSession()
 {
     if (!m_sessionMgr) return;
@@ -997,6 +1086,104 @@ void RecordingHubPage::onDeleteSession()
         
         // 세션 목록 변경 시그널 발생
         emit sessionListChanged();
+    }
+}
+
+void RecordingHubPage::onAxisRightClicked(int axisNumber, const QPoint &globalPos)
+{
+    if (!m_sessionMgr || m_currentSessionId.isEmpty()) return;
+    if (m_isRecording || m_isPlaying) return;  // 녹화/재생 중에는 삭제 불가
+
+    auto *session = m_sessionMgr->getSession(m_currentSessionId);
+    if (!session) return;
+
+    // 축 이름 찾기
+    QString axisName = QString("축 %1").arg(axisNumber);
+    if (m_axisModel) {
+        for (int i = 0; i < m_axisModel->count(); ++i) {
+            const auto &axis = m_axisModel->getAxis(i);
+            if (axis.axisNumber == axisNumber) {
+                axisName = axis.axisName;
+                break;
+            }
+        }
+    }
+
+    // 컨텍스트 메뉴 생성
+    QMenu menu(this);
+    menu.setStyleSheet(
+        "QMenu { background: #333; color: #eee; border: 1px solid #555; padding: 4px; }"
+        "QMenu::item { padding: 6px 20px; }"
+        "QMenu::item:selected { background: #C62828; }"
+    );
+
+    QAction *deleteAction = menu.addAction(
+        QString("🗑 \"%1\" 축 데이터 삭제").arg(axisName));
+    deleteAction->setToolTip("이 축의 녹화 데이터를 현재 세션에서 완전히 삭제합니다.");
+
+    QAction *chosen = menu.exec(globalPos);
+    if (chosen == deleteAction) {
+        onDeleteAxisData(axisNumber);
+    }
+}
+
+void RecordingHubPage::onDeleteAxisData(int axisNumber)
+{
+    if (!m_sessionMgr || m_currentSessionId.isEmpty()) return;
+
+    auto *session = m_sessionMgr->getSession(m_currentSessionId);
+    if (!session) return;
+
+    // 축 이름 찾기
+    QString axisName = QString("축 %1").arg(axisNumber);
+    if (m_axisModel) {
+        for (int i = 0; i < m_axisModel->count(); ++i) {
+            const auto &axis = m_axisModel->getAxis(i);
+            if (axis.axisNumber == axisNumber) {
+                axisName = axis.axisName;
+                break;
+            }
+        }
+    }
+
+    // 확인 다이얼로그
+    QMessageBox::StandardButton reply = QMessageBox::question(
+        this, "축 데이터 삭제",
+        QString("\"%1\" 축의 녹화 데이터를 삭제하시겠습니까?\n\n"
+                "세션: %2\n"
+                "이 작업은 되돌릴 수 없습니다.\n"
+                "(원본을 보존하려면 먼저 세션을 복제하세요)")
+            .arg(axisName, session->sessionName),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
+
+    if (reply != QMessageBox::Yes) return;
+
+    // 세션에서 해당 축 데이터 삭제
+    bool deleted = false;
+    if (session->mode == RecordingMode::MIDI) {
+        if (session->midiData.contains(axisNumber)) {
+            session->midiData.remove(axisNumber);
+            deleted = true;
+        }
+    } else {
+        if (session->p2pData.contains(axisNumber)) {
+            session->p2pData.remove(axisNumber);
+            deleted = true;
+        }
+        if (session->originalP2PData.contains(axisNumber)) {
+            session->originalP2PData.remove(axisNumber);
+        }
+    }
+    // axisEnabled도 정리
+    session->axisEnabled.remove(axisNumber);
+
+    if (deleted) {
+        // 프리뷰 업데이트 (세션 다시 로드)
+        onSessionSelected();
+
+        qDebug() << "[RecordingHub] 축 데이터 삭제:" << axisName 
+                 << "세션:" << session->sessionName;
     }
 }
 
@@ -1237,6 +1424,11 @@ void RecordingHubPage::onSessionSelected()
                     // P2P 데이터가 없으면 프리뷰는 비어있음 (이미 clearAll 호출됨)
                 }
                 
+                // ★ 세션의 axisEnabled 상태를 프리뷰에 반영 (축 토글 복원)
+                for (auto eit = session->axisEnabled.constBegin(); eit != session->axisEnabled.constEnd(); ++eit) {
+                    m_motionPreview->setAxisVisible(eit.key(), eit.value());
+                }
+                
                 // 프리뷰 업데이트
                 m_motionPreview->update();
             } else {
@@ -1310,10 +1502,12 @@ void RecordingHubPage::onStartRecording()
 
         switch (m_currentRecordMethod) {
         case MidiRecordMethod::NewLayer:
-            // 새 레이어: 기존 데이터 유지, 레이어 번호를 증가시켜 새 레이어로 녹화
+            // 새 레이어: 기존 데이터가 있으면 클리어하고 다시 녹화
             if (hasExistingData) {
-                session->nextMidiLayer++;
-                clearPreviewData = false;  // 기존 그래프 유지
+                session->midiData.clear();
+                session->nextMidiLayer = 0;
+                session->duration = 0.0;
+                clearPreviewData = true;  // 프리뷰도 클리어
             }
             break;
 
@@ -1382,6 +1576,12 @@ void RecordingHubPage::onStopRecording()
             m_engine->stopPlayback();
         }
         
+        // ★ 모션 데이터 정리
+        if (m_sessionMgr && !m_currentMotionId.isEmpty()) {
+            m_sessionMgr->removeMotion(m_currentMotionId);
+            m_currentMotionId.clear();
+        }
+        
         // 세션 duration 표시로 복원
         if (m_sessionMgr && !m_currentSessionId.isEmpty()) {
             auto *session = m_sessionMgr->getSession(m_currentSessionId);
@@ -1430,7 +1630,8 @@ void RecordingHubPage::onStopRecording()
             // 현재 레이어 번호 가져오기
             int currentLayer = session->nextMidiLayer;
             if (m_currentRecordMethod == MidiRecordMethod::NewLayer) {
-                // 새 레이어 모드: 레이어 번호는 이미 증가했으므로 그대로 사용
+                // 새 레이어 모드: 새 세션에 저장하므로 레이어 0 사용
+                currentLayer = 0;
             } else {
                 // 덮어쓰기 모드: 기존 레이어 번호 사용 (또는 0)
                 currentLayer = 0;  // 덮어쓰기는 레이어 0으로 저장
@@ -1458,13 +1659,9 @@ void RecordingHubPage::onStopRecording()
                     midiSamples.append(midiSample);
                 }
                 
-                // 새 레이어 모드: 기존 데이터에 추가
-                if (m_currentRecordMethod == MidiRecordMethod::NewLayer) {
-                    session->midiData[axisNum].append(midiSamples);
-                } else {
-                    // 덮어쓰기 모드: 교체
-                    session->midiData[axisNum] = midiSamples;
-                }
+                // 새 레이어 모드: 새 세션이므로 직접 할당
+                // 덮어쓰기 모드: 교체
+                session->midiData[axisNum] = midiSamples;
             }
             
             // 세션 duration 업데이트
@@ -2596,56 +2793,34 @@ void RecordingHubPage::onSaveMidiData()
             return;
         }
         
-        // 덮어쓰기 모드: 움직인 축만 midiData 교체, 안 움직인 축은 보존
-        if (m_currentRecordMethod == MidiRecordMethod::Overwrite) {
-            // 실제로 움직인 축(m_overwriteActiveAxes)의 기존 midiData만 클리어
-            for (int axisNum : m_overwriteActiveAxes) {
-                session->midiData.remove(axisNum);
-            }
-        }
-        
-        // 현재 레이어 번호 가져오기
-        int currentLayer = session->nextMidiLayer;
+        // 새 레이어 모드: 무조건 새 세션 생성 후 저장
         if (m_currentRecordMethod == MidiRecordMethod::NewLayer) {
-            // 새 레이어 모드: 레이어 번호는 이미 증가했으므로 그대로 사용
-        } else {
-            // 덮어쓰기 모드: 기존 레이어 번호 사용 (또는 0)
-            currentLayer = 0;  // 덮어쓰기는 레이어 0으로 저장
-        }
-        
-        // 각 축의 샘플 데이터를 MidiSample로 변환하여 세션에 저장
-        for (auto it = allSamples.constBegin(); it != allSamples.constEnd(); ++it) {
-            int axisNum = it.key();
-            const QVector<QPair<double, double>> &samples = it.value();
+            QString newName = QString("MIDI_Session_%1").arg(QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss"));
+            QString newSessionId = m_sessionMgr->createSession(newName, RecordingMode::MIDI);
+            auto *newSession = m_sessionMgr->getSession(newSessionId);
+            if (!newSession) {
+                QMessageBox::warning(this, "경고", "새 세션 생성에 실패했습니다.");
+                return;
+            }
             
-            // 덮어쓰기 모드: 움직인 축만 저장
-            if (m_currentRecordMethod == MidiRecordMethod::Overwrite) {
-                if (!m_overwriteActiveAxes.contains(axisNum)) {
-                    continue;  // 움직이지 않은 축은 건너뛰기
+            // 새 세션에 데이터 저장 (레이어 0)
+            for (auto it = allSamples.constBegin(); it != allSamples.constEnd(); ++it) {
+                int axisNum = it.key();
+                const QVector<QPair<double, double>> &samples = it.value();
+                
+                QVector<MidiSample> midiSamples;
+                for (const auto &sample : samples) {
+                    MidiSample midiSample;
+                    midiSample.timestamp = sample.first;
+                    midiSample.analogValue = sample.second;
+                    midiSample.channel = 0;
+                    midiSample.layer = 0;
+                    midiSamples.append(midiSample);
                 }
+                newSession->midiData[axisNum] = midiSamples;
             }
             
-            QVector<MidiSample> midiSamples;
-            for (const auto &sample : samples) {
-                MidiSample midiSample;
-                midiSample.timestamp = sample.first;  // 시간 (초)
-                midiSample.analogValue = sample.second; // 위치 값
-                midiSample.channel = 0;  // MIDI 채널 (필요시 매핑 정보에서 가져올 수 있음)
-                midiSample.layer = currentLayer;
-                midiSamples.append(midiSample);
-            }
-            
-            // 새 레이어 모드: 기존 데이터에 추가
-            if (m_currentRecordMethod == MidiRecordMethod::NewLayer) {
-                session->midiData[axisNum].append(midiSamples);
-            } else {
-                // 덮어쓰기 모드: 교체
-                session->midiData[axisNum] = midiSamples;
-            }
-        }
-        
-        // 세션 duration 업데이트
-        if (!allSamples.isEmpty()) {
+            // 새 세션 duration 업데이트
             double maxTime = 0.0;
             for (const auto &samples : allSamples) {
                 if (!samples.isEmpty()) {
@@ -2653,7 +2828,66 @@ void RecordingHubPage::onSaveMidiData()
                     if (lastTime > maxTime) maxTime = lastTime;
                 }
             }
-            session->duration = qMax(session->duration, maxTime);
+            newSession->duration = maxTime;
+            
+            // 현재 세션을 새 세션으로 전환
+            m_currentSessionId = newSessionId;
+            session = newSession;
+            
+            refreshSessionList();
+            // 생성된 세션을 자동으로 선택
+            for (int i = 0; i < m_sessionList->count(); ++i) {
+                const auto &sessions = m_sessionMgr->allSessions();
+                if (i < sessions.size() && sessions[i].sessionId == m_currentSessionId) {
+                    m_sessionList->setCurrentRow(i);
+                    break;
+                }
+            }
+            onSessionSelected();
+            emit sessionListChanged();
+        } else {
+            // 덮어쓰기 모드: 움직인 축만 midiData 교체, 안 움직인 축은 보존
+            if (m_currentRecordMethod == MidiRecordMethod::Overwrite) {
+                for (int axisNum : m_overwriteActiveAxes) {
+                    session->midiData.remove(axisNum);
+                }
+            }
+            
+            int currentLayer = 0;  // 덮어쓰기는 레이어 0으로 저장
+            
+            for (auto it = allSamples.constBegin(); it != allSamples.constEnd(); ++it) {
+                int axisNum = it.key();
+                const QVector<QPair<double, double>> &samples = it.value();
+                
+                if (m_currentRecordMethod == MidiRecordMethod::Overwrite) {
+                    if (!m_overwriteActiveAxes.contains(axisNum)) {
+                        continue;
+                    }
+                }
+                
+                QVector<MidiSample> midiSamples;
+                for (const auto &sample : samples) {
+                    MidiSample midiSample;
+                    midiSample.timestamp = sample.first;
+                    midiSample.analogValue = sample.second;
+                    midiSample.channel = 0;
+                    midiSample.layer = currentLayer;
+                    midiSamples.append(midiSample);
+                }
+                session->midiData[axisNum] = midiSamples;
+            }
+            
+            // 세션 duration 업데이트
+            if (!allSamples.isEmpty()) {
+                double maxTime = 0.0;
+                for (const auto &samples : allSamples) {
+                    if (!samples.isEmpty()) {
+                        double lastTime = samples.last().first;
+                        if (lastTime > maxTime) maxTime = lastTime;
+                    }
+                }
+                session->duration = qMax(session->duration, maxTime);
+            }
         }
         
         // 저장 완료 메시지
@@ -2782,10 +3016,17 @@ void RecordingHubPage::onPlayRecording()
     motion.speedMultiplier = 1.0;
 
     // 세션 데이터를 모션 데이터로 변환
+    // 프리뷰 범례에서 OFF된 축은 재생에서 제외됩니다.
+    // 축 데이터를 완전히 삭제하려면 우클릭 → "축 데이터 삭제"를 사용하세요.
     if (session->mode == RecordingMode::MIDI) {
         // MIDI 데이터를 EditingPoint로 변환
         for (auto it = session->midiData.constBegin(); it != session->midiData.constEnd(); ++it) {
             int axisNum = it.key();
+
+            // ★ 비활성화(OFF)된 축은 모션 변환에서 제외
+            if (!session->axisEnabled.value(axisNum, true))
+                continue;
+
             const QVector<MidiSample> &samples = it.value();
             
             QVector<EditingPoint> points;
@@ -2811,9 +3052,18 @@ void RecordingHubPage::onPlayRecording()
     } else {
         // P2P 데이터를 그대로 사용
         for (auto it = session->p2pData.constBegin(); it != session->p2pData.constEnd(); ++it) {
+            // ★ 비활성화(OFF)된 축은 모션 변환에서 제외
+            if (!session->axisEnabled.value(it.key(), true))
+                continue;
             motion.axisMotions[it.key()] = it.value();
-            motion.axisEnabled[it.key()] = session->axisEnabled.value(it.key(), true);
+            motion.axisEnabled[it.key()] = true;
         }
+    }
+
+    // ★ 이전 재생 모션이 남아있으면 정리 (메모리 누적 방지)
+    if (!m_currentMotionId.isEmpty() && m_sessionMgr) {
+        m_sessionMgr->removeMotion(m_currentMotionId);
+        m_currentMotionId.clear();
     }
 
     // 세션 관리자에 모션 추가 (임시 모션으로 저장)
@@ -2891,6 +3141,12 @@ void RecordingHubPage::onSystemStateChanged(SystemState state)
         m_recordStatusLabel->setText("재생 완료");
         m_recordStatusLabel->setStyleSheet("color: #4CAF50; font-size: 14px; font-weight: bold; padding: 4px;");
         
+        // ★ 모션 데이터 정리
+        if (m_sessionMgr && !m_currentMotionId.isEmpty()) {
+            m_sessionMgr->removeMotion(m_currentMotionId);
+            m_currentMotionId.clear();
+        }
+        
         // 재생 완료 시 총 시간 표시로 복원
         if (m_sessionMgr && !m_currentSessionId.isEmpty()) {
             auto *session = m_sessionMgr->getSession(m_currentSessionId);
@@ -2940,6 +3196,17 @@ void RecordingHubPage::onPlaybackTimer()
         m_recordStatusLabel->setText("재생 완료");
         m_recordStatusLabel->setStyleSheet("color: #4CAF50; font-size: 14px; font-weight: bold; padding: 4px;");
         
+        // ★ 엔진 재생 상태 정리 (다음 재생을 위해 Ready로 복귀)
+        if (m_engine) {
+            m_engine->stopPlayback();
+        }
+        
+        // ★ 이전 모션 데이터 정리 (메모리 누적 방지)
+        if (m_sessionMgr && !m_currentMotionId.isEmpty()) {
+            m_sessionMgr->removeMotion(m_currentMotionId);
+            m_currentMotionId.clear();
+        }
+        
         // 재생 완료 시 총 시간 표시로 복원
         if (m_sessionMgr && !m_currentSessionId.isEmpty()) {
             auto *session = m_sessionMgr->getSession(m_currentSessionId);
@@ -2984,8 +3251,8 @@ void RecordingHubPage::onPlaybackTimer()
             continue;
         }
         
+        // ★ 비활성화(OFF)된 축은 재생 스킵
         if (!motion->axisEnabled.value(axisNum, true)) {
-            // 비활성화된 축은 스킵
             continue;
         }
         
@@ -3239,4 +3506,181 @@ void RecordingHubPage::onJogSimulationTimer()
         // 임시로 updateMotorState를 호출하지 않고, 대신 motorStateChanged 시그널 발생
         emit motorStateChanged(m_currentJogAxis, state);
     }
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  스크럽 이동 (그래프 드래그로 모터 위치 이동 — MIDI/P2P 공통)
+// ═══════════════════════════════════════════════════════════════
+
+void RecordingHubPage::onScrubSwitchToggled(bool checked)
+{
+    if (!m_motionPreview) return;
+
+    m_motionPreview->setScrubEnabled(checked);
+
+    if (checked) {
+        // 재생/녹화 중이면 스크럽 불가
+        if (m_isPlaying || m_isRecording) {
+            m_scrubSwitch->setChecked(false);
+            QMessageBox::information(this, "알림", "재생/녹화 중에는 스크럽 이동을 사용할 수 없습니다.");
+            return;
+        }
+
+        bool isP2PMode = (m_modeTab->currentIndex() == 1);
+
+        if (isP2PMode) {
+            // ── P2P 모드: 테이블 데이터로 그래프 준비 ──
+            if (m_p2pPointTable->rowCount() < 2) {
+                m_scrubSwitch->setChecked(false);
+                QMessageBox::information(this, "알림", "P2P 포인트가 2개 이상 있어야 스크럽 이동을 사용할 수 있습니다.");
+                return;
+            }
+            onPlotP2PGraph();
+        } else {
+            // ── MIDI 모드: 세션의 MIDI 데이터를 프리뷰에 로드 ──
+            if (!m_sessionMgr || m_currentSessionId.isEmpty()) {
+                m_scrubSwitch->setChecked(false);
+                QMessageBox::information(this, "알림", "세션을 먼저 선택하세요.");
+                return;
+            }
+            auto *session = m_sessionMgr->getSession(m_currentSessionId);
+            if (!session) {
+                m_scrubSwitch->setChecked(false);
+                return;
+            }
+
+            // MIDI 데이터 존재 여부 확인
+            bool hasMidiData = false;
+            for (auto it = session->midiData.constBegin(); it != session->midiData.constEnd(); ++it) {
+                if (it.value().size() >= 2) { hasMidiData = true; break; }
+            }
+            if (!hasMidiData) {
+                m_scrubSwitch->setChecked(false);
+                QMessageBox::information(this, "알림", "MIDI 녹화 데이터가 있어야 스크럽 이동을 사용할 수 있습니다.\n먼저 MIDI 녹화를 진행하세요.");
+                return;
+            }
+
+            // MIDI 데이터를 모션 프리뷰에 로드 (세션 선택 시와 동일)
+            m_motionPreview->clearAll();
+            for (auto it = session->midiData.constBegin(); it != session->midiData.constEnd(); ++it) {
+                int axisNum = it.key();
+                const QVector<MidiSample> &samples = it.value();
+                if (samples.isEmpty()) continue;
+
+                QString axisName;
+                if (m_axisModel) {
+                    for (int i = 0; i < m_axisModel->count(); ++i) {
+                        const auto &axis = m_axisModel->getAxis(i);
+                        if (axis.axisNumber == axisNum) {
+                            axisName = axis.axisName;
+                            break;
+                        }
+                    }
+                }
+
+                QVector<QPair<double, double>> points;
+                for (const auto &sample : samples) {
+                    points.append(qMakePair(sample.timestamp, sample.analogValue));
+                }
+                if (points.size() >= 2) {
+                    m_motionPreview->setSessionData(axisNum, axisName, points);
+                }
+            }
+            m_motionPreview->update();
+        }
+
+        m_recordStatusLabel->setText("스크럽 모드\n그래프를 드래그하세요");
+        m_recordStatusLabel->setStyleSheet("color: #1976D2; font-size: 11px; font-weight: bold; padding: 4px;");
+    } else {
+        // 스크럽 모드 OFF
+        m_isScrubbing = false;
+        m_recordStatusLabel->setText("대기 중...");
+        m_recordStatusLabel->setStyleSheet("color: #888; font-size: 14px; padding: 4px;");
+    }
+}
+
+void RecordingHubPage::onScrubStarted()
+{
+    m_isScrubbing = true;
+
+    // 재생/녹화 중이면 무시
+    if (m_isPlaying || m_isRecording) return;
+
+    m_recordStatusLabel->setText("스크럽 이동 중...");
+    m_recordStatusLabel->setStyleSheet("color: #2196F3; font-size: 11px; font-weight: bold; padding: 4px;");
+}
+
+void RecordingHubPage::onScrubFinished()
+{
+    m_isScrubbing = false;
+
+    if (m_scrubSwitch && m_scrubSwitch->isChecked()) {
+        m_recordStatusLabel->setText("스크럽 모드\n그래프를 드래그하세요");
+        m_recordStatusLabel->setStyleSheet("color: #1976D2; font-size: 11px; font-weight: bold; padding: 4px;");
+    }
+}
+
+void RecordingHubPage::onScrubTimeDragged(double time)
+{
+    if (!m_isScrubbing || m_isPlaying || m_isRecording) return;
+    if (!m_axisModel || !m_engine || !m_motionPreview) return;
+
+    // 보간 방식 결정: P2P 모드는 사용자 선택, MIDI 모드는 Linear (밀집 샘플)
+    bool isP2PMode = (m_modeTab->currentIndex() == 1);
+    MotionPreviewWidget::InterpolationType interpType = MotionPreviewWidget::Linear;  // MIDI 기본값
+    if (isP2PMode && m_p2pInterpolationCombo) {
+        interpType = static_cast<MotionPreviewWidget::InterpolationType>(
+            m_p2pInterpolationCombo->currentData().toInt());
+    }
+
+    // 모션 프리뷰에서 각 축의 샘플 데이터 가져오기
+    QMap<int, QVector<QPair<double, double>>> allSamples = m_motionPreview->getAllSamples();
+
+    // 각 축에 대해 현재 시간의 위치를 계산하고 모터 이동
+    for (int i = 0; i < m_axisModel->count(); ++i) {
+        const auto &axis = m_axisModel->getAxis(i);
+        int axisNum = axis.axisNumber;
+
+        if (!allSamples.contains(axisNum)) continue;
+
+        const QVector<QPair<double, double>> &points = allSamples[axisNum];
+        if (points.size() < 2) continue;
+
+        // 보간을 사용하여 현재 시간의 위치 계산
+        double targetPosition = interpolatePosition(points, time, interpType);
+
+        // 모터 상태 업데이트
+        MotorState state;
+        if (m_motorStates.contains(axisNum)) {
+            state = m_motorStates[axisNum];
+        } else {
+            state.axisNumber = axisNum;
+            state.enabled = true;
+            state.controlMode = ControlMode::Position;
+        }
+
+        double oldPosition = state.currentPosition;
+        state.currentPosition = targetPosition;
+        state.targetPosition = targetPosition;
+        state.isMoving = (qAbs(oldPosition - targetPosition) > 0.0001);
+        state.currentVelocity = 30.0;
+        m_motorStates[axisNum] = state;
+
+        // 엔진에 이동 명령 전송
+        double velocity = 30.0;  // deg/s
+        m_engine->moveAbsolute(axisNum, targetPosition, velocity);
+
+        // 모터 상태 변경 시그널 발생
+        emit motorStateChanged(axisNum, state);
+    }
+
+    // 시간 표시 업데이트
+    int min = static_cast<int>(time) / 60;
+    int sec = static_cast<int>(time) % 60;
+    int tenth = static_cast<int>(time * 10) % 10;
+    m_recordTimerLabel->setText(QString("%1:%2.%3")
+        .arg(min, 2, 10, QChar('0'))
+        .arg(sec, 2, 10, QChar('0'))
+        .arg(tenth));
+    m_recordTimerLabel->setStyleSheet("color: #2196F3; font-size: 16px; font-family: monospace; padding: 2px;");
 }
