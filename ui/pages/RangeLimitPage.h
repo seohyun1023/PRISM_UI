@@ -79,6 +79,25 @@ private:
     int xFromValue(double value);
 };
 
+// ─── 센서 표시 위젯 (LED 스타일) ───
+class SensorWidget : public QWidget
+{
+public:
+    explicit SensorWidget(QWidget *parent = nullptr);
+
+    void setSensorActive(bool active);
+    void setSensorEnabled(bool enabled);
+    bool isSensorActive() const { return m_isActive; }
+    bool isSensorEnabled() const { return m_isEnabled; }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    bool m_isActive = false;    // 센서 감지 상태
+    bool m_isEnabled = false;   // 센서 사용 여부
+};
+
 class RangeLimitPage : public QWidget
 {
     Q_OBJECT
@@ -134,6 +153,10 @@ private:
 
     // 토크 그래프
     TorqueGraphWidget *m_torqueGraph;
+
+    // 센서 표시
+    SensorWidget *m_sensorWidget;
+    QLabel *m_sensorLabel;
 
     // 설정 입력
     QDoubleSpinBox *m_limitMinSpin;
@@ -191,6 +214,7 @@ private:
     void stopAllMotion(int axisNumber);
     void startMoveToTarget(double targetPos);  // 목표 위치로 가감속 이동 시작
     void stopMoveToTarget();                    // 목표 위치 이동 정지
+    void updateSensorState(int axisNumber);     // 센서 상태 업데이트
 
     // 왕복테스트
     QTimer *m_roundTripTimer = nullptr;

@@ -27,6 +27,8 @@ struct AxisInitState {
     double progress = 0.0;
     bool completed = false;
     bool failed = false;
+    bool skipped = false;       // 에러 건너뛰기로 건너뛴 축
+    int retryCount = 0;         // 재시도 횟수
     QString failReason;
     QString currentStepName;  // 현재 단계 이름
 };

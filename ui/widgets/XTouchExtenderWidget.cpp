@@ -809,6 +809,14 @@ void XTouchExtenderWidget::mouseReleaseEvent(QMouseEvent *event)
 {
     m_draggingFader = false;
     m_draggingChannel = -1;
+
+    // 마우스를 놓으면 선택 하이라이트(파란 테두리) 해제
+    // → 누르고 있을 때 / 축 매핑 메뉴가 열려 있을 때만 표시됨
+    if (m_selectedChannel >= 0) {
+        m_selectedChannel = -1;
+        update();
+    }
+
     QWidget::mouseReleaseEvent(event);
 }
 

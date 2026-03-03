@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QSpinBox>
 #include <QFormLayout>
+#include <QMessageBox>
 #include <algorithm>
 
 InitializationPage::InitializationPage(EngineClient *engine, QWidget *parent)
@@ -202,7 +203,7 @@ void InitializationPage::setupUi()
     // 초기 단계 이름 채우기
     QStringList stepNames = {
         "1. 통신연결 확인", "2. 모터응답 확인", "3. 브레이크 해제",
-        "4. 센서 확인", "5. 원점이동", "6. 초기위치 이동", "7. 강제 초기화", "8. READY"
+        "4. 센서 확인", "5. 원점이동", "6. 초기위치 이동", "7. READY"
     };
     for (int r = 0; r < stepNames.size(); ++r) {
         auto *item = new QTableWidgetItem(stepNames[r]);
@@ -293,6 +294,8 @@ void InitializationPage::refreshAxisList()
         state.progress = 0.0;
         state.completed = false;
         state.failed = false;
+        state.skipped = false;
+        state.retryCount = 0;
         state.failReason.clear();
         state.currentStepName.clear();
         m_initStates[axis.axisNumber] = state;
@@ -303,17 +306,30 @@ void InitializationPage::refreshAxisList()
 void InitializationPage::setInitProgress(int axisNumber, int step, double progress)
 {
     if (m_initStates.contains(axisNumber)) {
-        m_initStates[axisNumber].currentStep = step;
-        m_initStates[axisNumber].progress = progress;
+        auto &axisState = m_initStates[axisNumber];
+        
+        // 재시도 감지: 이전 단계가 더 높았는데 다시 처음(CommunicationCheck)으로 돌아온 경우
+        if (step == static_cast<int>(InitStep::CommunicationCheck) && progress < 1.0 &&
+            axisState.currentStep > 0 && !axisState.completed) {
+            axisState.retryCount++;
+            axisState.failed = false;  // 실패 상태 리셋 (재시도 중)
+            axisState.skipped = false;
+            axisState.failReason.clear();
+            m_logTextEdit->append(QString("<span style='color:#FF9800; font-weight:bold;'>[축 %1] ⟳ 재시도 #%2 시작...</span>")
+                                 .arg(axisNumber).arg(axisState.retryCount));
+        }
+        
+        axisState.currentStep = step;
+        axisState.progress = progress;
         
         // 단계 이름 설정
         InitStep initStep = static_cast<InitStep>(step);
-        m_initStates[axisNumber].currentStepName = InitOptions::initStepToString(initStep);
+        axisState.currentStepName = InitOptions::initStepToString(initStep);
         
         if (m_currentOptions.showDetailedLog) {
             m_logTextEdit->append(QString("[축 %1] %2 - %3%")
                                   .arg(axisNumber)
-                                  .arg(m_initStates[axisNumber].currentStepName)
+                                  .arg(axisState.currentStepName)
                                   .arg(progress, 0, 'f', 1));
         }
     }
@@ -325,31 +341,72 @@ void InitializationPage::setInitCompleted(int axisNumber)
     if (m_initStates.contains(axisNumber)) {
         m_initStates[axisNumber].completed = true;
         m_initStates[axisNumber].progress = 100.0;
-        m_logTextEdit->append(QString("<span style='color:#4CAF50'>[축 %1] 초기화 완료</span>").arg(axisNumber));
+        m_initStates[axisNumber].failed = false;   // 완료되면 실패 상태 리셋
+        m_initStates[axisNumber].skipped = false;   // 완료되면 건너뛰기 상태 리셋
+        m_logTextEdit->append(QString("<span style='color:#4CAF50'>[축 %1] ✓ 초기화 완료</span>").arg(axisNumber));
     }
     updateProgressDisplay();
 
     if (allInitialized()) {
+        // 전체 완료 통계
+        int completedCount = 0;
+        int skippedCount = 0;
+        for (const auto &state : m_initStates) {
+            if (state.completed) completedCount++;
+            if (state.skipped || (state.failed && !state.completed)) skippedCount++;
+        }
+        
         emit initializationComplete();
-        m_logTextEdit->append("<span style='color:#4CAF50; font-weight:bold;'>모든 축 초기화 완료!</span>");
+        
+        if (skippedCount > 0) {
+            m_logTextEdit->append(QString("<span style='color:#FF9800; font-weight:bold;'>═══ 초기화 완료 (%1개 성공, %2개 건너뜀) ═══</span>")
+                                 .arg(completedCount).arg(skippedCount));
+        } else {
+            m_logTextEdit->append("<span style='color:#4CAF50; font-weight:bold;'>═══ 모든 축 초기화 완료! ═══</span>");
+        }
     }
 }
 
 void InitializationPage::setInitFailed(int axisNumber, const QString &reason)
 {
     if (m_initStates.contains(axisNumber)) {
-        m_initStates[axisNumber].failed = true;
-        m_initStates[axisNumber].failReason = reason;
-        m_logTextEdit->append(QString("<span style='color:#F44336'>[축 %1] 초기화 실패: %2</span>").arg(axisNumber).arg(reason));
+        auto &axisState = m_initStates[axisNumber];
+        axisState.failed = true;
+        axisState.failReason = reason;
+        
+        if (m_currentOptions.skipOnError) {
+            // 에러 건너뛰기 활성화: 실패 축을 건너뛰고 계속 진행
+            axisState.skipped = true;
+            m_logTextEdit->append(QString("<span style='color:#FF9800; font-weight:bold;'>[축 %1] 초기화 실패 → 건너뛰기: %2</span>")
+                                 .arg(axisNumber).arg(reason));
+        } else {
+            m_logTextEdit->append(QString("<span style='color:#F44336; font-weight:bold;'>[축 %1] 초기화 실패: %2</span>")
+                                 .arg(axisNumber).arg(reason));
+        }
     }
     updateProgressDisplay();
+    
+    // skipOnError 활성화 시, 나머지 축이 모두 완료되면 전체 완료 처리
+    if (m_currentOptions.skipOnError && allInitialized()) {
+        int completedCount = 0;
+        int skippedCount = 0;
+        for (const auto &state : m_initStates) {
+            if (state.completed) completedCount++;
+            if (state.skipped || state.failed) skippedCount++;
+        }
+        emit initializationComplete();
+        m_logTextEdit->append(QString("<span style='color:#FF9800; font-weight:bold;'>초기화 완료 (%1개 성공, %2개 건너뜀)</span>")
+                             .arg(completedCount).arg(skippedCount));
+    }
 }
 
 bool InitializationPage::allInitialized() const
 {
     for (const auto &state : m_initStates) {
-        if (!state.completed)
-            return false;
+        if (state.completed) continue;  // 완료된 축 OK
+        // skipOnError 활성화 시, 실패하거나 건너뛴 축도 완료로 간주
+        if (m_currentOptions.skipOnError && (state.failed || state.skipped)) continue;
+        return false;  // 아직 완료되지 않은 축이 있음
     }
     return !m_initStates.isEmpty();
 }
@@ -394,9 +451,16 @@ void InitializationPage::updateProgressDisplay()
             statusText = "완료";
             rowColor = QColor(76, 175, 80, 40);
             completedCount++;
+        } else if (state.skipped) {
+            statusText = "건너뜀";
+            rowColor = QColor(255, 152, 0, 40);
+            completedCount++;  // 건너뛴 축도 전체 진행률에서 완료로 간주
         } else if (state.failed) {
             statusText = "실패";
             rowColor = QColor(244, 67, 54, 40);
+        } else if (state.retryCount > 0 && state.progress > 0) {
+            statusText = QString("재시도 #%1").arg(state.retryCount);
+            rowColor = QColor(255, 152, 0, 30);
         } else if (state.progress > 0) {
             statusText = "진행 중";
             rowColor = QColor(33, 150, 243, 40);
@@ -405,7 +469,15 @@ void InitializationPage::updateProgressDisplay()
             rowColor = QColor(128, 128, 128, 20);
         }
         m_statusTable->setItem(row, 4, new QTableWidgetItem(statusText));
-        m_statusTable->setItem(row, 5, new QTableWidgetItem(state.failed ? state.failReason : ""));
+        
+        // 비고: 실패 이유 또는 건너뛰기/재시도 정보
+        QString noteText;
+        if (state.failed || state.skipped) {
+            noteText = state.failReason;
+        } else if (state.retryCount > 0) {
+            noteText = QString("재시도 %1회").arg(state.retryCount);
+        }
+        m_statusTable->setItem(row, 5, new QTableWidgetItem(noteText));
 
         for (int c = 0; c < m_statusTable->columnCount(); ++c) {
             if (auto *item = m_statusTable->item(row, c))
@@ -453,7 +525,7 @@ void InitializationPage::updateOverviewDisplay()
         m_overviewTable->setColumnWidth(c, 80);
     }
 
-    // 8개 초기화 단계 정의
+    // 7개 초기화 단계 정의 (강제 초기화는 별도 기능으로 단계 개요에 포함하지 않음)
     struct StepDef {
         InitStep step;
         QString name;
@@ -465,8 +537,7 @@ void InitializationPage::updateOverviewDisplay()
         {InitStep::SensorCheck,        "4. 센서 확인"},
         {InitStep::Homing,             "5. 원점이동"},
         {InitStep::MoveToInitial,      "6. 초기위치 이동"},
-        {InitStep::ForceInit,          "7. 강제 초기화"},
-        {InitStep::Ready,              "8. READY"}
+        {InitStep::Ready,              "7. READY"}
     };
 
     m_overviewTable->setRowCount(stepDefs.size());
@@ -495,7 +566,12 @@ void InitializationPage::updateOverviewDisplay()
             bool isSkipped = (!state.sensorEnabled &&
                               (sd.step == InitStep::SensorCheck || sd.step == InitStep::Homing));
 
-            if (state.completed) {
+            if (state.skipped && !state.completed) {
+                // 에러로 건너뛴 축
+                statusText = QString::fromUtf8("⊘");
+                bgColor = QColor(255, 152, 0, 50);
+                textColor = QColor(255, 152, 0);
+            } else if (state.completed) {
                 if (isSkipped) {
                     statusText = "-";
                     bgColor = QColor(40, 40, 50);
@@ -569,6 +645,10 @@ void InitializationPage::onInitAll()
         return;
     }
 
+    // 초기화 옵션 먼저 가져오기
+    InitOptions options = getInitOptions();
+    m_currentOptions = options;
+
     // 시퀀스 순서대로 초기화
     QJsonArray sequence;
     for (int i = 0; i < m_sequenceList->count(); ++i) {
@@ -581,34 +661,76 @@ void InitializationPage::onInitAll()
         return;
     }
 
-    // 상태 초기화
-    for (auto &state : m_initStates) {
-        state.completed = false;
-        state.failed = false;
-        state.progress = 0;
-        state.currentStep = 0;
-        state.failReason.clear();
-    }
-    m_logTextEdit->clear();
-    m_logTextEdit->append("<b>전체 초기화 시작...</b>");
-
-    // 초기화 옵션 가져오기
-    InitOptions options = getInitOptions();
-    m_currentOptions = options;
-    
-    // 센서 정보를 옵션에 포함 (시뮬레이션용)
-    // 실제로는 Engine이 AxisConfig를 알고 있어야 함
-    for (const auto &val : sequence) {
-        int axisNum = val.toInt();
-        // 모델에서 축 정보 가져오기
-        for (int i = 0; i < m_model->count(); ++i) {
-            const auto &axis = m_model->getAxis(i);
-            if (axis.axisNumber == axisNum) {
-                // 센서 정보는 별도로 전달 필요 (현재 구조에서는 제한적)
-                break;
+    // === 이미 초기화된 축 건너뛰기 ===
+    if (options.skipIfAlreadyInitialized) {
+        QJsonArray filtered;
+        for (int i = 0; i < sequence.size(); ++i) {
+            int axisNum = sequence[i].toInt();
+            if (m_initStates.contains(axisNum) && m_initStates[axisNum].completed) {
+                m_logTextEdit->append(QString("<span style='color:#FF9800'>[축 %1] 이미 초기화됨 — 건너뛰기</span>").arg(axisNum));
+                continue;
             }
+            filtered.append(axisNum);
+        }
+        sequence = filtered;
+        if (sequence.isEmpty()) {
+            m_logTextEdit->append("<span style='color:#4CAF50; font-weight:bold;'>모든 축이 이미 초기화되어 있습니다.</span>");
+            return;
         }
     }
+
+    // 시퀀스에 포함된 축의 상태만 초기화
+    for (int i = 0; i < sequence.size(); ++i) {
+        int axisNum = sequence[i].toInt();
+        if (m_initStates.contains(axisNum)) {
+            auto &state = m_initStates[axisNum];
+            state.completed = false;
+            state.failed = false;
+            state.skipped = false;
+            state.retryCount = 0;
+            state.progress = 0;
+            state.currentStep = 0;
+            state.failReason.clear();
+            state.currentStepName.clear();
+        }
+    }
+
+    m_logTextEdit->clear();
+    m_logTextEdit->append("<b>═══ 전체 초기화 시작 ═══</b>");
+    
+    // 활성화된 옵션 표시
+    if (options.mode == InitMode::Parallel) {
+        m_logTextEdit->append("<span style='color:#42A5F5'>▶ 모드: 모든 축 동시 초기화 (순서 무시)</span>");
+    } else {
+        m_logTextEdit->append("<span style='color:#aaa'>▶ 모드: 순차 초기화 (initOrder 기반)</span>");
+    }
+    if (options.skipOnError) {
+        m_logTextEdit->append("<span style='color:#FF9800'>▶ 옵션: 에러 발생 축 건너뛰기 활성화</span>");
+    }
+    if (options.enableRetry) {
+        m_logTextEdit->append(QString("<span style='color:#42A5F5'>▶ 옵션: 자동 재시도 (최대 %1회, 지연 %2ms)</span>")
+                             .arg(options.maxRetryCount).arg(options.retryDelayMs));
+    }
+    if (options.skipIfAlreadyInitialized) {
+        m_logTextEdit->append("<span style='color:#FF9800'>▶ 옵션: 이미 초기화된 축 건너뛰기 활성화</span>");
+    }
+    if (options.parallelBrakeRelease) {
+        m_logTextEdit->append("<span style='color:#42A5F5'>▶ 옵션: 브레이크 동시 해제 활성화</span>");
+    }
+    if (options.showDetailedLog) {
+        m_logTextEdit->append("<span style='color:#aaa'>▶ 옵션: 상세 로그 표시 활성화</span>");
+    }
+    
+    // 초기화 대상 축 목록 표시
+    QStringList axisNames;
+    for (int i = 0; i < sequence.size(); ++i) {
+        int axisNum = sequence[i].toInt();
+        if (m_initStates.contains(axisNum)) {
+            axisNames.append(QString("축%1(%2)").arg(axisNum).arg(m_initStates[axisNum].axisName));
+        }
+    }
+    m_logTextEdit->append(QString("<span style='color:#ccc'>대상 축: %1</span>").arg(axisNames.join(", ")));
+    m_logTextEdit->append("─────────────────────────────");
     
     m_engine->initializeAll(sequence, options);
     updateProgressDisplay();
@@ -641,22 +763,70 @@ void InitializationPage::onInitSelected()
 void InitializationPage::onForceInit()
 {
     if (!m_engine) return;
+
     auto *item = m_sequenceList->currentItem();
-    if (!item) return;
+    bool isAllAxes = (item == nullptr);
 
-    int axisNum = item->data(Qt::UserRole).toInt();
-
-    if (m_initStates.contains(axisNum)) {
-        m_initStates[axisNum].completed = false;
-        m_initStates[axisNum].failed = false;
-        m_initStates[axisNum].progress = 0;
-        m_initStates[axisNum].currentStep = static_cast<int>(InitStep::Ready);
+    // 강제초기화 대상 축 목록 구성
+    QList<int> targetAxes;
+    if (isAllAxes) {
+        // 축 선택 없음 → 전체 축 대상
+        for (int i = 0; i < m_sequenceList->count(); ++i) {
+            targetAxes.append(m_sequenceList->item(i)->data(Qt::UserRole).toInt());
+        }
+        if (targetAxes.isEmpty()) return;
+    } else {
+        targetAxes.append(item->data(Qt::UserRole).toInt());
     }
 
-    m_logTextEdit->append(QString("<b>축 %1 강제 초기화 시작...</b>").arg(axisNum));
-    
-    // 강제 초기화: 현재 위치에서 바로 READY 상태로
-    m_engine->forceInitializeAxis(axisNum);
+    // 경고 팝업 표시
+    QString targetText = isAllAxes
+        ? QString("전체 %1개 축").arg(targetAxes.size())
+        : QString("축 %1").arg(targetAxes.first());
+
+    QMessageBox warningBox(this);
+    warningBox.setWindowTitle("강제 초기화 경고");
+    warningBox.setIcon(QMessageBox::Warning);
+    warningBox.setText(QString("<b>%1에 대해 강제 초기화를 수행합니다.</b>").arg(targetText));
+    warningBox.setInformativeText(
+        "강제 초기화는 정상적인 초기화 과정(통신 확인, 센서 확인, 원점이동 등)을 "
+        "거치지 않고 현재 위치를 기준으로 즉시 초기화 완료 상태로 전환합니다.\n\n"
+        "⚠ 이후 동작 명령 시 기계가 예기치 않게 움직일 수 있습니다.\n"
+        "주변 안전을 반드시 확인하십시오.\n\n"
+        "계속 진행하시겠습니까?"
+    );
+    warningBox.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    warningBox.setDefaultButton(QMessageBox::No);
+    warningBox.setStyleSheet(
+        "QMessageBox { background: #2b2b2b; color: #eee; }"
+        "QMessageBox QLabel { background: transparent; color: #eee; }"
+        "QMessageBox QPushButton { padding: 8px 20px; border-radius: 4px; font-weight: bold; }"
+        "QMessageBox QPushButton[text=\"&Yes\"] { background: #C62828; color: white; }"
+        "QMessageBox QPushButton[text=\"&Yes\"]:hover { background: #E53935; }"
+        "QMessageBox QPushButton[text=\"&No\"] { background: #455A64; color: white; }"
+        "QMessageBox QPushButton[text=\"&No\"]:hover { background: #607D8B; }"
+    );
+    warningBox.button(QMessageBox::Yes)->setText("강제 초기화 진행");
+    warningBox.button(QMessageBox::No)->setText("취소");
+
+    if (warningBox.exec() != QMessageBox::Yes) return;
+
+    // 강제 초기화 실행
+    for (int axisNum : targetAxes) {
+        if (m_initStates.contains(axisNum)) {
+            m_initStates[axisNum].completed = false;
+            m_initStates[axisNum].failed = false;
+            m_initStates[axisNum].progress = 0;
+            m_initStates[axisNum].currentStep = static_cast<int>(InitStep::Ready);
+        }
+
+        m_logTextEdit->append(QString("<b>축 %1 강제 초기화 시작...</b>").arg(axisNum));
+        m_engine->forceInitializeAxis(axisNum);
+    }
+
+    if (isAllAxes) {
+        m_logTextEdit->append(QString("<span style='color:#FF9800; font-weight:bold;'>전체 %1개 축 강제 초기화 완료</span>").arg(targetAxes.size()));
+    }
     updateProgressDisplay();
 }
 

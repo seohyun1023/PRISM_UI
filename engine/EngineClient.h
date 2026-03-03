@@ -83,6 +83,10 @@ public:
     MotorState getMotorState(int axisNumber) const;
     QMap<int, MotorState> allMotorStates() const;
     
+    // UI에서 모터 위치가 변경되었을 때 EngineClient 내부 상태 동기화
+    // (시그널 미발생 - 무한 루프 방지)
+    void syncMotorPosition(int axisNumber, const MotorState &state);
+    
     // 축 설정 모델 설정 (초기화 시 센서 정보 확인용)
     void setAxisConfigModel(AxisConfigModel *model);
     
@@ -139,12 +143,25 @@ private:
     QMap<int, double> m_simBrakeDelayMs;      // 각 축의 브레이크 지연 시간 (ms)
     QMap<int, qint64> m_simBrakeStartTime;    // 각 축의 브레이크 해제 시작 시간 (ms)
     
+    // Homing(원점이동) 단계 이동 추적용
+    QMap<int, double> m_simHomingStartPos;     // 원점이동 시작 위치
+    QMap<int, double> m_simHomingTargetPos;    // 원점이동 목표 위치 (센서 원점)
+    QMap<int, qint64> m_simHomingStartTime;    // 원점이동 시작 시간 (ms)
+    QMap<int, bool> m_simHomingCommandSent;    // 원점이동 명령 전송 여부
+    static constexpr double INIT_HOMING_DURATION_SEC = 3.0;  // 원점이동 소요 시간 (초)
+    
     // MoveToInitial 단계 이동 추적용
     QMap<int, double> m_simMoveStartPos;      // 이동 시작 위치
     QMap<int, double> m_simMoveTargetPos;     // 이동 목표 위치 (초기 위치)
     QMap<int, qint64> m_simMoveStartTime;     // 이동 시작 시간 (ms)
     QMap<int, bool> m_simMoveCommandSent;     // moveAbsolute 명령 전송 여부
     static constexpr double INIT_MOVE_DURATION_SEC = 5.0;  // 초기화 이동 소요 시간 (초)
+    
+    // 초기화 옵션 및 에러 처리 (재시도/건너뛰기)
+    InitOptions m_simGlobalOptions;                // 현재 시뮬레이션 전역 옵션
+    QMap<int, int> m_simRetryCount;                // 각 축 재시도 횟수
+    QMap<int, qint64> m_simRetryStartTime;         // 재시도 대기 시작 시간
+    QMap<int, bool> m_simAxisSkipped;              // 축 건너뛰기 여부 (에러 건너뛰기)
     // ============================================
 
     QLocalSocket *m_socket;

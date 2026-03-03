@@ -278,9 +278,7 @@ void RecordingHubPage::setupUi()
     midiRecModeLayout->addWidget(m_midiRecordModeLabel);
     midiRecModeLayout->addWidget(m_midiRecordModeCombo, 1);
     recordLayout->addLayout(midiRecModeLayout);
-    // 초기에는 숨김 (MIDI 세션 선택 시 표시)
-    m_midiRecordModeLabel->setVisible(false);
-    m_midiRecordModeCombo->setVisible(false);
+    // 초기 표시 여부는 아래 초기 탭 상태 설정에서 결정
 
     auto *recBtnLayout = new QHBoxLayout();
     recBtnLayout->setSpacing(4);
@@ -730,66 +728,106 @@ void RecordingHubPage::setupUi()
     connect(m_modeTab, &QTabWidget::currentChanged, this, [this](int index) {
         bool isP2PMode = (index == 1);  // 0: MIDI, 1: P2P
         
+        // 세션 존재 여부 확인
+        bool hasSession = !m_currentSessionId.isEmpty();
+        
         if (isP2PMode) {
-            // P2P 녹화 모드: rec, stop, play만 표시
-            m_startRecordBtn->setVisible(true);
-            m_startRecordBtn->setEnabled(false);
+            // P2P 모드: PLAY, STOP, SAVE 표시 (REC/녹화방식 숨김)
+            m_startRecordBtn->setVisible(false);
             m_stopRecordBtn->setVisible(true);
+            m_stopRecordBtn->setEnabled(m_isRecording || m_isPlaying);
             m_playBtn->setVisible(true);
-            m_saveP2PBtn->setVisible(false);  // P2P 모드에서는 save 버튼 숨김
             m_saveMidiBtn->setVisible(false);
             m_midiRecordModeLabel->setVisible(false);
             m_midiRecordModeCombo->setVisible(false);
+            // P2P SAVE 버튼은 항상 표시, 세션이 있으면 활성화
+            m_saveP2PBtn->setVisible(true);
+            bool enableP2PSave = false;
+            if (hasSession && m_sessionMgr) {
+                auto *session = m_sessionMgr->getSession(m_currentSessionId);
+                if (session && session->mode == RecordingMode::P2P) {
+                    enableP2PSave = true;
+                }
+            }
+            m_saveP2PBtn->setEnabled(enableP2PSave);
+            
+            // P2P 데이터가 있으면 PLAY 활성화
+            bool hasData = false;
+            if (hasSession && m_sessionMgr) {
+                auto *session = m_sessionMgr->getSession(m_currentSessionId);
+                if (session) {
+                    for (auto it = session->p2pData.constBegin(); it != session->p2pData.constEnd(); ++it) {
+                        if (!it.value().isEmpty()) { hasData = true; break; }
+                    }
+                }
+            }
+            m_playBtn->setEnabled(hasData && !m_isRecording && !m_isPlaying);
         } else {
-            // MIDI 녹화 모드: rec, stop, play, save 표시
+            // MIDI 모드: 녹화방식 + REC, STOP, PLAY, SAVE 표시
             m_startRecordBtn->setVisible(true);
-            m_startRecordBtn->setEnabled(true);
+            m_startRecordBtn->setEnabled(hasSession && !m_isRecording && !m_isPlaying);
             m_stopRecordBtn->setVisible(true);
+            m_stopRecordBtn->setEnabled(m_isRecording || m_isPlaying);
             m_playBtn->setVisible(true);
             m_saveP2PBtn->setVisible(false);
-            // MIDI 저장 버튼은 MIDI 탭이고 세션이 선택된 경우에 표시
-            bool showMidiSave = !m_currentSessionId.isEmpty();
-            if (m_sessionMgr && !m_currentSessionId.isEmpty()) {
+            // MIDI SAVE 버튼은 항상 표시, 세션이 있으면 활성화
+            m_saveMidiBtn->setVisible(true);
+            bool enableMidiSave = false;
+            if (hasSession && m_sessionMgr) {
                 auto *session = m_sessionMgr->getSession(m_currentSessionId);
-                if (session) {
-                    showMidiSave = showMidiSave && (session->mode == RecordingMode::MIDI);
+                if (session && session->mode == RecordingMode::MIDI) {
+                    enableMidiSave = true;
                 }
             }
-            m_saveMidiBtn->setVisible(showMidiSave);
-            // MIDI 저장 버튼 활성화 상태 설정 (세션이 선택된 경우 활성화)
-            m_saveMidiBtn->setEnabled(showMidiSave);
-            // MIDI 녹화 방식은 MIDI 탭이고 세션이 선택된 경우에만 표시
-            bool showMidiMode = !m_currentSessionId.isEmpty();
-            if (m_sessionMgr && !m_currentSessionId.isEmpty()) {
+            m_saveMidiBtn->setEnabled(enableMidiSave);
+            // 녹화 방식 항상 표시, 세션이 있으면 활성화
+            m_midiRecordModeLabel->setVisible(true);
+            m_midiRecordModeCombo->setVisible(true);
+            m_midiRecordModeCombo->setEnabled(hasSession && !m_isRecording);
+            
+            // MIDI 데이터가 있으면 PLAY 활성화
+            bool hasData = false;
+            if (hasSession && m_sessionMgr) {
                 auto *session = m_sessionMgr->getSession(m_currentSessionId);
                 if (session) {
-                    showMidiMode = showMidiMode && (session->mode == RecordingMode::MIDI);
+                    for (auto it = session->midiData.constBegin(); it != session->midiData.constEnd(); ++it) {
+                        if (!it.value().isEmpty()) { hasData = true; break; }
+                    }
                 }
             }
-            m_midiRecordModeLabel->setVisible(showMidiMode);
-            m_midiRecordModeCombo->setVisible(showMidiMode);
+            m_playBtn->setEnabled(hasData && !m_isRecording && !m_isPlaying);
         }
     });
     rightLayout->addWidget(m_modeTab, 1);
     
-    // 초기 탭 상태에 맞춰 버튼 표시 설정
+    // 초기 탭 상태에 맞춰 전체 컨트롤 세트 표시 (세션 없으면 disabled)
     bool isP2PTab = (m_modeTab->currentIndex() == 1);
     if (isP2PTab) {
-        // P2P 녹화 모드: rec, stop, play만 표시
+        // P2P 모드: PLAY, STOP, SAVE 표시 (REC/녹화방식 숨김)
+        m_startRecordBtn->setVisible(false);
+        m_stopRecordBtn->setVisible(true);
+        m_stopRecordBtn->setEnabled(false);
+        m_playBtn->setVisible(true);
+        m_playBtn->setEnabled(false);
+        m_saveP2PBtn->setVisible(true);
+        m_saveP2PBtn->setEnabled(false);
+        m_saveMidiBtn->setVisible(false);
+        m_midiRecordModeLabel->setVisible(false);
+        m_midiRecordModeCombo->setVisible(false);
+    } else {
+        // MIDI 모드: 녹화방식 + REC, STOP, PLAY, SAVE 표시 (모두 disabled)
         m_startRecordBtn->setVisible(true);
         m_startRecordBtn->setEnabled(false);
         m_stopRecordBtn->setVisible(true);
+        m_stopRecordBtn->setEnabled(false);
         m_playBtn->setVisible(true);
-        m_saveP2PBtn->setVisible(false);  // P2P 모드에서는 save 버튼 숨김
-        m_saveMidiBtn->setVisible(false);
-    } else {
-        // MIDI 녹화 모드: rec, stop, play, save 표시 (세션 선택 시)
-        m_startRecordBtn->setVisible(true);
-        m_startRecordBtn->setEnabled(true);
-        m_stopRecordBtn->setVisible(true);
-        m_playBtn->setVisible(true);
+        m_playBtn->setEnabled(false);
         m_saveP2PBtn->setVisible(false);
-        m_saveMidiBtn->setVisible(false);  // 초기에는 숨김 (세션 선택 시 표시)
+        m_saveMidiBtn->setVisible(true);
+        m_saveMidiBtn->setEnabled(false);
+        m_midiRecordModeLabel->setVisible(true);
+        m_midiRecordModeCombo->setVisible(true);
+        m_midiRecordModeCombo->setEnabled(false);
     }
 
     // 모터 상태 테이블 (숨김 - 하위 호환)
@@ -972,9 +1010,36 @@ void RecordingHubPage::onSessionSelected()
 {
     int row = m_sessionList->currentRow();
     if (!m_sessionMgr || row < 0) {
-        // 선택 해제 시 숨김
-        m_midiRecordModeLabel->setVisible(false);
-        m_midiRecordModeCombo->setVisible(false);
+        // 선택 해제 시 탭에 맞는 컨트롤은 표시하되 모두 비활성화
+        m_currentSessionId.clear();
+        bool isP2PTab = (m_modeTab->currentIndex() == 1);
+        if (isP2PTab) {
+            m_startRecordBtn->setVisible(false);
+            m_stopRecordBtn->setVisible(true);
+            m_stopRecordBtn->setEnabled(false);
+            m_playBtn->setVisible(true);
+            m_playBtn->setEnabled(false);
+            m_saveP2PBtn->setVisible(true);
+            m_saveP2PBtn->setEnabled(false);
+            m_saveMidiBtn->setVisible(false);
+            m_midiRecordModeLabel->setVisible(false);
+            m_midiRecordModeCombo->setVisible(false);
+        } else {
+            m_startRecordBtn->setVisible(true);
+            m_startRecordBtn->setEnabled(false);
+            m_stopRecordBtn->setVisible(true);
+            m_stopRecordBtn->setEnabled(false);
+            m_playBtn->setVisible(true);
+            m_playBtn->setEnabled(false);
+            m_saveP2PBtn->setVisible(false);
+            m_saveMidiBtn->setVisible(true);
+            m_saveMidiBtn->setEnabled(false);
+            m_midiRecordModeLabel->setVisible(true);
+            m_midiRecordModeCombo->setVisible(true);
+            m_midiRecordModeCombo->setEnabled(false);
+        }
+        m_recordStatusLabel->setText("대기 중...");
+        m_recordStatusLabel->setStyleSheet("color: #9E9E9E; font-size: 14px; font-weight: bold; padding: 4px;");
         // 모션 프리뷰 비우기
         if (m_motionPreview) {
             m_motionPreview->clearAll();
@@ -1008,8 +1073,10 @@ void RecordingHubPage::onSessionSelected()
         // 모터 상태 초기화 (세션 간 독립성 보장)
         m_motorStates.clear();
         
-        // UI 상태 초기화
-        m_startRecordBtn->setEnabled(true);
+        // UI 상태 초기화 (P2P 탭에서는 REC 버튼 없음)
+        if (m_modeTab->currentIndex() != 1) {
+            m_startRecordBtn->setEnabled(true);
+        }
         m_stopRecordBtn->setEnabled(false);
         m_recordStatusLabel->setText("대기 중...");
         m_recordStatusLabel->setStyleSheet("color: #9E9E9E; font-size: 14px; font-weight: bold; padding: 4px;");
@@ -1035,20 +1102,21 @@ void RecordingHubPage::onSessionSelected()
         int currentTabIndex = m_modeTab->currentIndex();
         bool isP2PTab = (currentTabIndex == 1);
         
-        // 탭 모드와 세션 모드에 따라 버튼 표시/숨김
+        // 탭 모드에 따라 버튼 표시/활성화 (세션이 선택되었으므로 활성화)
         if (isP2PTab) {
-            // P2P 녹화 모드: rec, stop, play만 표시
-            m_startRecordBtn->setVisible(true);
-            m_startRecordBtn->setEnabled(false);
-            // 정지 버튼은 항상 표시
+            // P2P 모드: PLAY, STOP, SAVE 표시 (REC/녹화방식 숨김)
+            m_startRecordBtn->setVisible(false);
             m_stopRecordBtn->setVisible(true);
-            // PLAY 버튼은 P2P 모드에서도 표시
+            m_stopRecordBtn->setEnabled(false);  // 재생 시작 전까지 비활성
             m_playBtn->setVisible(true);
-            // P2P 모드에서는 save 버튼 숨김
-            m_saveP2PBtn->setVisible(false);
             m_saveMidiBtn->setVisible(false);
             m_midiRecordModeLabel->setVisible(false);
             m_midiRecordModeCombo->setVisible(false);
+            
+            // P2P SAVE 버튼: 항상 표시, P2P 세션이면 활성화
+            bool isP2PSession = (sessions[row].mode == RecordingMode::P2P);
+            m_saveP2PBtn->setVisible(true);
+            m_saveP2PBtn->setEnabled(isP2PSession);
             
             // P2P 세션 데이터가 있으면 PLAY 버튼 활성화
             auto *session = m_sessionMgr->getSession(m_currentSessionId);
@@ -1063,19 +1131,22 @@ void RecordingHubPage::onSessionSelected()
             }
             m_playBtn->setEnabled(hasData && !m_isRecording && !m_isPlaying);
         } else {
-            // MIDI 녹화 모드: rec, stop, play, save 표시
+            // MIDI 모드: 녹화방식 + REC, STOP, PLAY, SAVE 표시
             m_startRecordBtn->setVisible(true);
             m_startRecordBtn->setEnabled(true);
-            // 정지 버튼은 항상 표시
             m_stopRecordBtn->setVisible(true);
+            m_stopRecordBtn->setEnabled(false);  // 녹화 시작 전까지 비활성
             m_playBtn->setVisible(true);
             m_saveP2PBtn->setVisible(false);
-            // MIDI 모드일 때만 save 버튼 표시
-            m_saveMidiBtn->setVisible(isMidi);
-            m_midiRecordModeLabel->setVisible(isMidi);
-            m_midiRecordModeCombo->setVisible(isMidi);
+            // MIDI SAVE 버튼: 항상 표시, MIDI 세션이면 활성화
+            m_saveMidiBtn->setVisible(true);
+            m_saveMidiBtn->setEnabled(isMidi);
+            // 녹화 방식: 항상 표시, MIDI 세션이면 활성화
+            m_midiRecordModeLabel->setVisible(true);
+            m_midiRecordModeCombo->setVisible(true);
+            m_midiRecordModeCombo->setEnabled(isMidi);
             
-            // 세션 데이터가 있으면 PLAY 버튼 활성화 (MIDI 또는 P2P 모두)
+            // 세션 데이터가 있으면 PLAY 버튼 활성화
             auto *session = m_sessionMgr->getSession(m_currentSessionId);
             bool hasData = false;
             if (session) {
@@ -1307,12 +1378,18 @@ void RecordingHubPage::onStartRecording()
 
 void RecordingHubPage::onStopRecording()
 {
+    // 현재 탭 확인
+    bool isP2PTab = (m_modeTab->currentIndex() == 1);
+    
     // 재생 중이면 재생 정지
     if (m_isPlaying) {
         m_isPlaying = false;
         m_playbackTimer->stop();
         m_playBtn->setEnabled(true);
-        m_startRecordBtn->setEnabled(true);
+        // P2P 탭에서는 REC 버튼 숨김 유지
+        if (!isP2PTab) {
+            m_startRecordBtn->setEnabled(true);
+        }
         m_recordStatusLabel->setText("재생 정지");
         m_recordStatusLabel->setStyleSheet("color: #FF9800; font-size: 14px; font-weight: bold; padding: 4px;");
         
@@ -1340,9 +1417,11 @@ void RecordingHubPage::onStopRecording()
     
     // 녹화 중이면 녹화 정지
     m_isRecording = false;
-    m_startRecordBtn->setEnabled(true);
+    // P2P 탭에서는 REC 버튼 숨김 유지
+    if (!isP2PTab) {
+        m_startRecordBtn->setEnabled(true);
+    }
     m_stopRecordBtn->setEnabled(false);
-    // 녹화 정지 버튼은 항상 표시 (MIDI 모드에서도 필요)
     m_stopRecordBtn->setVisible(true);
     m_midiRecordModeCombo->setEnabled(true);  // 녹화 완료 시 모드 선택 다시 활성화
 
@@ -2832,7 +2911,10 @@ void RecordingHubPage::onPlaybackTimer()
         m_isPlaying = false;
         m_playbackTimer->stop();
         m_playBtn->setEnabled(true);
-        m_startRecordBtn->setEnabled(true);
+        // P2P 탭에서는 REC 버튼 숨김 유지
+        if (m_modeTab->currentIndex() != 1) {
+            m_startRecordBtn->setEnabled(true);
+        }
         m_recordStatusLabel->setText("재생 완료");
         m_recordStatusLabel->setStyleSheet("color: #4CAF50; font-size: 14px; font-weight: bold; padding: 4px;");
         

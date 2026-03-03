@@ -270,6 +270,8 @@ void MainWindow::setupConnections()
         connect(m_rangeLimitPage, &RangeLimitPage::rangeConfigured, this, &MainWindow::onRangeConfigured);
         connect(m_rangeLimitPage, &RangeLimitPage::motorStateChanged, this, [this](int axisNumber, const MotorState &state) {
             if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
+            // EngineClient 내부 모터 상태 동기화 (초기화 시 현재 위치 반영)
+            if (m_engine) m_engine->syncMotorPosition(axisNumber, state);
         });
     }
     if (m_recordingPage) {
@@ -277,6 +279,8 @@ void MainWindow::setupConnections()
             // 조그운전 시뮬레이션에서 발생한 상태 변경을 다른 컴포넌트에 전달
             if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
             if (m_rangeLimitPage) m_rangeLimitPage->updateMotorState(axisNumber, state);
+            // EngineClient 내부 모터 상태 동기화
+            if (m_engine) m_engine->syncMotorPosition(axisNumber, state);
         });
         // 녹화 허브에서 세션 목록이 변경될 때 모션 생성기 페이지 갱신
         connect(m_recordingPage, &RecordingHubPage::sessionListChanged, this, [this]() {
@@ -290,6 +294,8 @@ void MainWindow::setupConnections()
             // 모션 재생 시 모터 상태 변경을 축 상태 패널과 범위 제한 페이지에 전달
             if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
             if (m_rangeLimitPage) m_rangeLimitPage->updateMotorState(axisNumber, state);
+            // EngineClient 내부 모터 상태 동기화
+            if (m_engine) m_engine->syncMotorPosition(axisNumber, state);
         });
     }
     if (m_initPage) {
@@ -299,6 +305,8 @@ void MainWindow::setupConnections()
         connect(m_operationPage, &OperationSettingsPage::motorStateChanged, this, [this](int axisNumber, const MotorState &state) {
             // 운용설정에서 모션 재생 시 모터 상태 변경을 축 상태 패널에 전달
             if (m_axisStatusPanel) m_axisStatusPanel->updateMotorState(axisNumber, state);
+            // EngineClient 내부 모터 상태 동기화
+            if (m_engine) m_engine->syncMotorPosition(axisNumber, state);
         });
     }
     if (m_motionBuilderPage && m_operationPage) {

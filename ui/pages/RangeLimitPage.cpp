@@ -17,6 +17,8 @@
 #include <QButtonGroup>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QRadialGradient>
+#include <QPainter>
 
 // ═══════════════════════════════════════════════════════════════
 //  RangeGaugeWidget 구현
@@ -406,6 +408,76 @@ void TorqueGraphWidget::paintEvent(QPaintEvent * /*event*/)
     }
 }
 
+// ═══════════════════════════════════════════════════════════════
+//  SensorWidget 구현
+// ═══════════════════════════════════════════════════════════════
+SensorWidget::SensorWidget(QWidget *parent)
+    : QWidget(parent)
+{
+    setMinimumSize(20, 20);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+}
+
+void SensorWidget::setSensorActive(bool active)
+{
+    if (m_isActive != active) {
+        m_isActive = active;
+        update();
+    }
+}
+
+void SensorWidget::setSensorEnabled(bool enabled)
+{
+    if (m_isEnabled != enabled) {
+        m_isEnabled = enabled;
+        update();
+    }
+}
+
+void SensorWidget::paintEvent(QPaintEvent * /*event*/)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    int w = width();
+    int h = height();
+    int centerX = w / 2;
+    int centerY = h / 2;
+    int radius = qMin(w, h) / 2 - 2;
+
+    // 배경 원 (어두운 회색)
+    painter.setPen(QPen(QColor(0x33, 0x33, 0x33), 1));
+    painter.setBrush(QColor(0x22, 0x22, 0x22));
+    painter.drawEllipse(centerX - radius, centerY - radius, radius * 2, radius * 2);
+
+    // 센서가 활성화되어 있고 감지되었을 때 LED 효과
+    if (m_isEnabled && m_isActive) {
+        // 밝은 LED 효과 (빨간색)
+        QRadialGradient grad(centerX, centerY, radius);
+        grad.setColorAt(0.0, QColor(0xF4, 0x43, 0x36));
+        grad.setColorAt(0.5, QColor(0xEF, 0x53, 0x50));
+        grad.setColorAt(1.0, QColor(0xC6, 0x28, 0x28));
+        painter.setBrush(grad);
+        painter.setPen(Qt::NoPen);
+        painter.drawEllipse(centerX - radius, centerY - radius, radius * 2, radius * 2);
+
+        // 외곽 글로우 효과 (작은 크기에서는 얇게)
+        painter.setPen(QPen(QColor(0xE5, 0x73, 0x73), 1));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(centerX - radius - 1, centerY - radius - 1, (radius + 1) * 2, (radius + 1) * 2);
+    } else if (m_isEnabled && !m_isActive) {
+        // 센서 활성화되었지만 감지 안 됨 (어두운 회색)
+        painter.setPen(QPen(QColor(0x55, 0x55, 0x55), 1));
+        painter.setBrush(QColor(0x33, 0x33, 0x33));
+        painter.drawEllipse(centerX - radius, centerY - radius, radius * 2, radius * 2);
+    } else {
+        // 센서 비활성화 (회색)
+        painter.setPen(QPen(QColor(0x55, 0x55, 0x55), 1));
+        painter.setBrush(QColor(0x33, 0x33, 0x33));
+        painter.drawEllipse(centerX - radius, centerY - radius, radius * 2, radius * 2);
+    }
+}
+
 RangeLimitPage::RangeLimitPage(EngineClient *engine, QWidget *parent)
     : QWidget(parent)
     , m_engine(engine)
@@ -569,17 +641,33 @@ void RangeLimitPage::setupUi()
     posLabel->setStyleSheet(labelStyle);
     m_currentPosLabel = new QLabel("--", this);
     m_currentPosLabel->setStyleSheet("font-size: 16px; font-weight: bold; color: #4CAF50; padding: 0 8px;");
+    m_currentPosLabel->setFixedWidth(150);
+    m_currentPosLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     
     auto *torqueLabel = new QLabel("현재 토크:", this);
     torqueLabel->setStyleSheet(labelStyle);
     m_currentTorqueLabel = new QLabel("--", this);
     m_currentTorqueLabel->setStyleSheet("font-size: 16px; font-weight: bold; color: #42A5F5; padding: 0 8px;");
+    m_currentTorqueLabel->setFixedWidth(130);
+    m_currentTorqueLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    
+    // 센서 표시 (작은 크기)
+    auto *sensorLabel = new QLabel("센서:", this);
+    sensorLabel->setStyleSheet(labelStyle);
+    m_sensorWidget = new SensorWidget(this);
+    m_sensorWidget->setFixedSize(14, 14);  // 글씨 크기(11px)와 비슷하게 조정
+    m_sensorLabel = new QLabel("--", this);
+    m_sensorLabel->setStyleSheet("color: #999; font-size: 11px; padding-left: 4px;");
     
     statusRow->addWidget(posLabel);
     statusRow->addWidget(m_currentPosLabel);
     statusRow->addSpacing(20);
     statusRow->addWidget(torqueLabel);
     statusRow->addWidget(m_currentTorqueLabel);
+    statusRow->addSpacing(20);
+    statusRow->addWidget(sensorLabel);
+    statusRow->addWidget(m_sensorWidget);
+    statusRow->addWidget(m_sensorLabel);
     statusRow->addStretch();
 
     stateInnerLayout->addLayout(statusRow);
@@ -611,6 +699,7 @@ void RangeLimitPage::setupUi()
     m_rangeWarningLabel->setStyleSheet("color: #FF9800; font-weight: bold; font-size: 12px; padding-left: 44px;");
     m_rangeWarningLabel->setFixedHeight(18);
     stateInnerLayout->addWidget(m_rangeWarningLabel);
+    stateInnerLayout->addSpacing(-9);  // 범위 게이지바와 토크 그래프 사이 간격을 1/2로 줄임
 
     // 토크 실시간 그래프
     auto *torqueGraphLabel = new QLabel("토크 그래프", this);
@@ -905,6 +994,9 @@ void RangeLimitPage::onAxisSelected(int row, int col)
     m_isLimitExceeded = false;
     m_isTorqueExceeded = false;
     
+    // 센서 상태 초기화
+    updateSensorState(m_selectedAxis);
+    
     updatePositionDisplay(m_selectedAxis);
     
     // 조그운전 버튼 활성화/비활성화
@@ -937,6 +1029,9 @@ void RangeLimitPage::updatePositionDisplay(int axisNumber)
     m_rangeGauge->setInitialPosition(initialPos);
     m_rangeGauge->setLimitMin(min);
     m_rangeGauge->setLimitMax(max);
+
+    // 센서 상태 업데이트
+    updateSensorState(axisNumber);
 
     // 리미트 및 토크 체크
     checkLimitAndTorque(axisNumber);
@@ -1333,6 +1428,9 @@ void RangeLimitPage::onJogSimulationTimer()
     m_lastJogUpdateTime = currentTime;
     updatePositionDisplay(m_selectedAxis);
     emit motorStateChanged(m_selectedAxis, state);
+    
+    // 센서 상태 업데이트
+    updateSensorState(m_selectedAxis);
 }
 
 void RangeLimitPage::onMockTorqueTimer()
@@ -1742,6 +1840,9 @@ void RangeLimitPage::onMoveToTargetTimer()
     state.isMoving = true;
     updatePositionDisplay(m_selectedAxis);
     emit motorStateChanged(m_selectedAxis, state);
+    
+    // 센서 상태 업데이트
+    updateSensorState(m_selectedAxis);
 }
 
 // =====================================================
@@ -1833,5 +1934,66 @@ void RangeLimitPage::onRoundTripTimer()
 
         // 다음 구간 이동 시작
         startRoundTripLeg();
+    }
+}
+
+void RangeLimitPage::updateSensorState(int axisNumber)
+{
+    if (!m_model || axisNumber < 0 || !m_sensorWidget) return;
+
+    // 해당 축의 센서 설정 확인
+    bool sensorEnabled = false;
+    SensorDirection sensorDirection = SensorDirection::CW;
+    
+    for (int i = 0; i < m_model->count(); ++i) {
+        const auto &axis = m_model->getAxis(i);
+        if (axis.axisNumber == axisNumber) {
+            sensorEnabled = axis.sensorEnabled;
+            sensorDirection = axis.sensorDirection;
+            break;
+        }
+    }
+
+    // 센서 위젯 활성화 상태 업데이트
+    m_sensorWidget->setSensorEnabled(sensorEnabled);
+
+    if (!sensorEnabled) {
+        m_sensorLabel->setText("비활성화");
+        m_sensorLabel->setStyleSheet("color: #999; font-size: 12px; padding-left: 8px;");
+        return;
+    }
+
+    // 모터 위치 기반 센서 감지 시뮬레이션
+    // 센서는 0도 위치에 있다고 가정 (실제로는 설정 가능하게 할 수 있음)
+    double sensorPosition = 0.0;
+    double detectionTolerance = 2.0; // 센서 감지 허용 오차 (도)
+
+    if (!m_motorStates.contains(axisNumber)) {
+        m_sensorWidget->setSensorActive(false);
+        m_sensorLabel->setText("대기 중");
+        m_sensorLabel->setStyleSheet("color: #999; font-size: 12px; padding-left: 8px;");
+        return;
+    }
+
+    const auto &state = m_motorStates[axisNumber];
+    double currentPos = state.currentPosition;
+    double distance = qAbs(currentPos - sensorPosition);
+
+    // 센서 감지 여부 확인
+    bool isDetected = (distance <= detectionTolerance);
+
+    // 센서 위젯 상태 업데이트
+    m_sensorWidget->setSensorActive(isDetected);
+
+    // 라벨 업데이트
+    if (isDetected) {
+        m_sensorLabel->setText("감지");
+        m_sensorLabel->setStyleSheet("color: #F44336; font-size: 11px; font-weight: bold; padding-left: 4px;");
+    } else if (sensorEnabled) {
+        m_sensorLabel->setText("대기");
+        m_sensorLabel->setStyleSheet("color: #999; font-size: 11px; padding-left: 4px;");
+    } else {
+        m_sensorLabel->setText("--");
+        m_sensorLabel->setStyleSheet("color: #999; font-size: 11px; padding-left: 4px;");
     }
 }
